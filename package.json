@@ -1,0 +1,31 @@
+{
+  "name": "galaxy-wonder",
+  "private": true,
+  "version": "0.0.1",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "dev": "vite",
+    "dev:webgpu": "vite --open",
+    "headless": "tsx src/headless.ts",
+    "test": "tsx --test tests/*.test.ts",
+    "build": "pnpm typecheck && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "koota": "0.7.0-canary.6a7de31",
+    "math": "0.0.0-canary-20261216-4fdbb02a"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "@webgpu/types": "0.1.74",
+    "tsx": "4.23.15",
+    "typescript": "7.1.1-rc",
+    "vite": "8.4.2"
+  },
+  "license": "ISC",
+  "packageManager": "pnpm@11.21.0"
+}

@@ -1,0 +1,76 @@
+html,
+body,
+#app {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background-color: #000;
+  overflow: hidden;
+}
+
+#app > canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.panel {
+  position: fixed;
+  top: 16px;
+  left: 16px;
+  color: rgba(255, 255, 255, 0.75);
+  text-shadow:
+    0 1px 2px #000,
+    0 0 5px #000;
+  font:
+    12px/1.5 ui-monospace,
+    monospace;
+  pointer-events: none;
+}
+
+.readout {
+  margin: 0;
+  font: inherit;
+}
+
+.speed {
+  display: grid;
+  grid-template-columns: 8ch 15ch auto;
+  align-items: center;
+  margin-top: 1em;
+}
+
+.speed input {
+  margin: 0 1ch 0 0;
+  accent-color: rgba(255, 255, 255, 0.75);
+  pointer-events: auto;
+}
+
+.scale {
+  position: fixed;
+  right: 20px;
+  bottom: 18px;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.scale::after {
+  content: '';
+  display: block;
+  height: 5px;
+  border: 1px solid;
+  border-top: 0;
+  filter: drop-shadow(0 1px 1px #000);
+}
+
+@media (max-height: 500px) {
+  .panel {
+    top: 10px;
+    left: 10px;
+    font-size: min(3vh, 12px);
+    line-height: 1.25;
+  }
+}

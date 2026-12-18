@@ -1,0 +1,63 @@
+import { cosmosActions } from '../../cosmos/actions';
+import { DARK_MATTER_COUNT, GAS_COUNT } from '../../halo/config';
+import { runSteps } from '../../schedule';
+import { timeActions } from '../../time/actions';
+import { updateTime } from '../../time/systems';
+import { Pace } from '../../time/traits';
+import { createPool } from '../../workers/pool';
+import { Workers } from '../../workers/traits';
+import { createWorld } from '../../world';
+import { spriteActions } from './actions';
+import { FLOW_LENGTH } from './gas-flow';
+import { simulationSchedule } from './schedule';
+import { snapshot, type Snapshot } from './snapshot';
+
+export type FrameRequest = {
+  now: number;
+  speed: number;
+  visible: boolean;
+  data: Float32Array<ArrayBuffer>;
+};
+export type FrameResponse = {
+  rate: number;
+  behind: boolean;
+  frame?: Snapshot;
+  data: Float32Array<ArrayBuffer>;
+};
+
+const world = createWorld();
+if (typeof SharedArrayBuffer !== 'undefined' && typeof Worker !== 'undefined') {
+  const count = Math.min(7, Math.max(0, navigator.hardwareConcurrency - 2));
+  // Loading a nested worker can need the coordinator's event loop. Only wait on
+  // helpers that have already started listening for work.
+  const helpers: Worker[] = [];
+  world.add(Workers(createPool(helpers)));
+  for (let i = 0; i < count; i++) {
+    const helper = new Worker(new URL('../../helpers/worker.ts', import.meta.url), {
+      type: 'module',
+    });
+    helper.addEventListener('message', () => helpers.push(helper), { once: true });
+  }
+}
+cosmosActions(world).initialize();
+spriteActions(world).attach();
+// The initial force solve seeds the camera target and establishes the first step at time zero.
+for (const system of simulationSchedule) system(world);
+let darkMatter = false;
+
+self.onmessage = ({ data: request }: MessageEvent<FrameRequest>) => {
+  const { now, speed, visible, data } = request;
+  timeActions(world).setSpeed(speed);
+  updateTime(world, now, 0.1);
+  const deadline = performance.now() + 30;
+  const { stepped, behind } = runSteps(world, simulationSchedule, () => performance.now() < deadline);
+  const reply: FrameResponse = { rate: world.get(Pace)!.rate, behind, data };
+  if (stepped || visible !== darkMatter || !data.length) {
+    // Gas needs 12 floats, a star with an orbit needs 16 and dark matter needs 8.
+    const capacity = 16 * GAS_COUNT + 8 * DARK_MATTER_COUNT;
+    if (!data.length) reply.data = new Float32Array(capacity + FLOW_LENGTH);
+    reply.frame = snapshot(world, visible, reply.data, reply.data.subarray(capacity));
+    darkMatter = visible;
+  }
+  self.postMessage(reply, { transfer: [reply.data.buffer] });
+};
