@@ -4,7 +4,8 @@ export default defineConfig({
   base: '/galaxy-wonder/',
   server: {
     headers: {
-      'Cross-Origin-Embedder-Policy': 'require-corp',
+      // Keep shared memory where supported without blocking WebKit's nested module workers.
+      'Cross-Origin-Embedder-Policy': 'credentialless',
       'Cross-Origin-Opener-Policy': 'same-origin',
     },
   },
