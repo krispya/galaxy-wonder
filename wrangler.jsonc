@@ -1,0 +1,16 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "galaxy-wonder-relay",
+  "main": "relay/index.ts",
+  "compatibility_date": "2026-06-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "vars": { "APP_ORIGIN": "https://krispya.github.io" },
+  "durable_objects": {
+    "bindings": [{ "name": "SESSIONS", "class_name": "GalaxySession" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["GalaxySession"] }],
+  "ratelimits": [
+    { "name": "CREATIONS", "namespace_id": "1001", "simple": { "limit": 12, "period": 60 } },
+    { "name": "REQUESTS", "namespace_id": "1002", "simple": { "limit": 180, "period": 60 } }
+  ]
+}

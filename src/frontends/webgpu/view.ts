@@ -1,3 +1,4 @@
+import type { Command, Result } from '../../agent/protocol';
 import type { SpawnBlackHole } from '../../black-holes/actions';
 import type { ParticleCounts } from '../../cosmos/actions';
 import { timeActions } from '../../time/actions';
@@ -12,7 +13,10 @@ import type { FrameRequest, FrameResponse } from './simulation-worker';
 import { present } from './snapshot';
 import { OrbitCamera, Playback, WebGPURenderer } from './traits';
 
+type AgentInput = { type: 'agent'; command: Command; port: MessagePort; deadline: number };
 type Input =
+  | AgentInput
+  | { type: 'agentActive'; active: boolean }
   | { type: 'resize'; width: number; height: number; ratio: number }
   | { type: 'visibility'; hidden: boolean }
   | { type: 'turn'; theta: number; phi: number }
@@ -43,6 +47,21 @@ export async function startView(
     type: 'module',
   });
   let hidden = false;
+  let active = false;
+  let waiting: AgentInput | undefined;
+  let sent: AgentInput | undefined;
+  let background: ReturnType<typeof setInterval> | undefined;
+
+  function replyTo(input: AgentInput, result: Result) {
+    input.port.postMessage(result);
+    input.port.close();
+  }
+
+  function updateBackground() {
+    clearInterval(background);
+    // Hidden tabs stop scheduling animation frames. Only opted-in sessions keep ticking.
+    if (hidden && active) background = setInterval(requestSnapshot, 100);
+  }
   let spawns: SpawnBlackHole[] | undefined;
   let counts: ParticleCounts | undefined;
   // The single transfer buffer allows one request in flight while newer edits accumulate.
@@ -53,10 +72,21 @@ export async function startView(
   let lastReadout: Readout | undefined;
   let height = canvas.height;
   let changed = false;
+  let initialized = false;
 
   function requestSnapshot() {
-    if (!data || hidden) return;
+    if (!data || (hidden && !active)) return;
+    if (waiting && Date.now() > waiting.deadline) {
+      replyTo(waiting, { error: 'Request expired.' });
+      waiting = undefined;
+    }
+    sent = waiting;
+    waiting = undefined;
+    const command = sent?.command;
+    if (typeof command === 'object' && command.action === 'setSpeed')
+      timeActions(world).setSpeed(command.speed);
     const request: FrameRequest = {
+      command,
       now: performance.now(),
       data,
       speed: world.get(Pace)!.speed,
@@ -72,12 +102,38 @@ export async function startView(
   }
 
   simulation.onmessage = ({ data: reply }: MessageEvent<FrameResponse>) => {
-    if (reply.frame) present(world, reply.frame);
+    if (reply.frame) {
+      present(world, reply.frame);
+      initialized = true;
+    }
     world.set(Pace, { rate: reply.rate });
     data = reply.data;
     appliedEdit = sentEdit;
+    if (sent) {
+      const { command } = sent;
+      const state = reply.observation;
+      if (!state) replyTo(sent, { error: reply.error ?? 'No observation.' });
+      else {
+        const orbitCamera = world.get(OrbitCamera)!;
+        if (typeof command === 'object') {
+          if (command.action === 'focus') orbitCamera.focusId = command.id;
+          if (command.action === 'zoomTo') camera.zoomTo(command.level);
+        }
+        const { focusId, zoomLevel, orbit } = orbitCamera;
+        const view = { focusId, zoomLevel, distance: orbit[0], theta: orbit[1], phi: orbit[2] };
+        const stamp = { elapsed: state.elapsed, revision: state.revision };
+        const result =
+          command === 'camera'
+            ? { ...stamp, camera: view }
+            : command === 'black-holes'
+              ? { ...stamp, blackHoles: state.blackHoles }
+              : { ...state, camera: view, spawned: reply.spawned };
+        replyTo(sent, { data: result });
+      }
+      sent = undefined;
+    }
     // When physics is behind, return the buffer as soon as the upload finishes.
-    if (reply.behind) requestSnapshot();
+    if (waiting || (reply.behind && !hidden)) requestSnapshot();
     changed = true;
   };
 
@@ -87,11 +143,16 @@ export async function startView(
       const distance = orbit[0];
       for (const system of schedule) system(world, now);
       requestSnapshot();
-      if (changed || distance !== orbit[0] || (lastReadout?.markers.length ?? 0) > 0) {
+      // A resize can arrive before the simulation's first measurements.
+      if (
+        initialized &&
+        (changed || distance !== orbit[0] || (lastReadout?.markers.length ?? 0) > 0)
+      ) {
         const next = formatReadout(world, height, appliedEdit);
         if (
           next.markers.length ||
           next.text !== lastReadout?.text ||
+          next.speed !== lastReadout.speed ||
           next.scale.label !== lastReadout.scale.label ||
           next.edit !== lastReadout.edit
         ) {
@@ -107,6 +168,22 @@ export async function startView(
 
   return (input) => {
     switch (input.type) {
+      case 'agentActive':
+        active = input.active;
+        if (!active && waiting) {
+          replyTo(waiting, { error: 'Disconnected.' });
+          waiting = undefined;
+        }
+        updateBackground();
+        break;
+      case 'agent':
+        if (!active || waiting || sent) {
+          replyTo(input, { error: active ? 'Simulation busy.' : 'Disconnected.' });
+          break;
+        }
+        waiting = input;
+        requestSnapshot();
+        break;
       case 'resize': {
         const { width } = input;
         height = input.height;
@@ -126,6 +203,7 @@ export async function startView(
       }
       case 'visibility':
         hidden = input.hidden;
+        updateBackground();
         break;
       case 'turn':
         camera.turn(input.theta, input.phi);

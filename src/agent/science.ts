@@ -1,0 +1,108 @@
+import {
+  DISK_VISCOSITY,
+  PAIR_SOFTENING,
+  RADIATIVE_EFFICIENCY,
+  SEED_MASS,
+} from '../black-holes/config';
+import { OPENING_ANGLE, SOFTENING } from '../gravity/config';
+import { BARYON_FRACTION, HALO_MASS, HUBBLE, SPIN } from '../halo/config';
+
+export const science = [
+  {
+    topic: 'black-hole-accretion',
+    title: 'Why inflow and black hole growth differ',
+    model:
+      'Gas crossing the sampling shell can still orbit the hole. Equation 11 of Rosas-Guevara et al. (2015) reduces the Bondi rate when angular momentum slows the inward transport.',
+    equation:
+      'accretionRate = min(Bondi × min(1, (soundSpeed / rotationSpeed)^3 / diskViscosity), Eddington, supplyLimit)',
+    parameters: { diskViscosity: DISK_VISCOSITY, radiativeEfficiency: RADIATIVE_EFFICIENCY },
+    interpretation:
+      'Compare inflowRate, accretionRate and eddingtonRatio. The hole gains only the fraction 1 − radiativeEfficiency of the accreted mass.',
+    limitation:
+      'Viscosity is a calibrated parameter. The disk is unresolved. Shell inflow alone cannot identify which cap was active.',
+    implementation: 'src/black-holes/accretion.ts',
+    references: [
+      'https://doi.org/10.1093/mnras/stv2056',
+      'https://doi.org/10.1093/mnras/112.2.195',
+      'https://arxiv.org/abs/1407.7040',
+    ],
+  },
+  {
+    topic: 'black-hole-mergers',
+    title: 'When two black holes become one',
+    model:
+      'The simulation tests both distance and softened orbital binding energy. A close flyby can leave two separate holes.',
+    parameters: {
+      captureRadiusKpc: 2 * PAIR_SOFTENING,
+      maximumSemimajorAxisKpc: 4 * PAIR_SOFTENING,
+    },
+    interpretation:
+      'Look for the earlier ID in blackHoles and the absorbed IDs in mergedIds. The remnant carries the combined mass and linear momentum.',
+    limitation:
+      'These cutoffs reflect numerical resolution. The model skips the final binary inspiral, gravitational wave mass loss and recoil.',
+    implementation: 'src/black-holes/pairs.ts',
+    references: ['https://doi.org/10.1038/287307a0', 'https://arxiv.org/abs/2104.00021'],
+  },
+  {
+    topic: 'star-formation',
+    title: 'When gas turns into stars',
+    model:
+      'The EAGLE density threshold falls as metals enrich the gas. Eligible cool gas forms stars stochastically using a pressure law based on the Kennicutt surface density relation.',
+    equation:
+      'threshold in H/cm³ = min(0.1 × (max(metal mass fraction, 1e-10) / 0.002)^(-0.64), 10)',
+    interpretation:
+      'formationRate is the birth mass of particles younger than 10 Myr divided by the smaller of 10 Myr and the elapsed time. Divide by 1e6 for solar masses/year.',
+    limitation:
+      'A star particle represents a stellar population. Low particle counts give noisy rates.',
+    implementation: 'src/stars/systems.ts',
+    references: [
+      'https://doi.org/10.1086/305588',
+      'https://arxiv.org/abs/0709.0292',
+      'https://arxiv.org/abs/1407.7040',
+    ],
+  },
+  {
+    topic: 'initial-conditions',
+    title: 'An isolated halo',
+    model:
+      'A rotating gas halo and a collisionless dark matter halo are sampled with cosmological parameters inspired by Planck and halo spin from Bullock et al.',
+    parameters: {
+      haloMassSolar: HALO_MASS,
+      hubbleKmPerSecondPerMpc: HUBBLE,
+      baryonFraction: BARYON_FRACTION,
+      spin: SPIN,
+      seedMassSolar: SEED_MASS,
+    },
+    interpretation:
+      'elapsed is time since initialization in Myr. Changing particle counts changes mass in this run.',
+    limitation:
+      'The halo evolves in isolation. Elapsed time does not determine a cosmological redshift.',
+    implementation: 'src/cosmos/actions.ts',
+    references: [
+      'https://arxiv.org/abs/1807.06209',
+      'https://arxiv.org/abs/astro-ph/0011001',
+      'https://arxiv.org/abs/astro-ph/0411108',
+    ],
+  },
+  {
+    topic: 'gravity',
+    title: 'Gravity and numerical resolution',
+    model:
+      'The tree groups distant particles using an opening angle. Softening limits the force at short distances.',
+    parameters: {
+      openingAngle: OPENING_ANGLE,
+      softeningKpc: SOFTENING,
+      pairSofteningKpc: PAIR_SOFTENING,
+    },
+    interpretation:
+      'Black holes use a smaller softening length for close interactions. The API reports physical positions before display smoothing.',
+    limitation:
+      'Zooming in does not improve force resolution. A simulated merger is a numerical event, not a resolved gravitational waveform.',
+    implementation: 'src/gravity/config.ts',
+    references: [
+      'https://doi.org/10.1038/324446a0',
+      'https://arxiv.org/abs/astro-ph/0201544',
+      'https://arxiv.org/abs/astro-ph/0505010',
+    ],
+  },
+];

@@ -114,6 +114,15 @@ export function formatReadout(world: World, height: number, edit = 0) {
     }
   }
   return {
+    speed,
+    sample: {
+      elapsed,
+      gas: gasMass,
+      stars: stellarMass,
+      darkMatter: darkMatterMass,
+      hole: focused?.hole.mass,
+      formationRate: data.formationRate,
+    },
     focusId,
     ids,
     mergers,

@@ -1,0 +1,88 @@
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
+import { CfWorkerJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/cfworker';
+import { z } from 'zod';
+import { action, capabilities, query, type Command } from '../src/agent/protocol';
+import { science } from '../src/agent/science';
+import references from '../public/agent/references.json';
+
+type Invoke = (session: string, command: Command) => Promise<{ status: number; body: object }>;
+
+function result(value: object, isError = false) {
+  return { isError, content: [{ type: 'text' as const, text: JSON.stringify(value) }] };
+}
+
+export async function mcp(request: Request, invoke: Invoke) {
+  const server = new McpServer(
+    { name: 'galaxy-wonder', version: '1.0.0' },
+    { jsonSchemaValidator: new CfWorkerJsonSchemaValidator() }
+  );
+  const session = z
+    .string()
+    .max(512)
+    .describe('Galaxy link from the Agent tab or its 16-character ID.');
+  const read = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
+  server.registerTool(
+    'observe_galaxy',
+    {
+      description:
+        'Read a shared tab. Time in Myr, distances in kpc, masses in solar masses and mass rates per Myr.',
+      inputSchema: { session, query },
+      annotations: read,
+    },
+    async (args) => {
+      const { body, status } = await invoke(args.session, args.query);
+      return result(body, status !== 200);
+    }
+  );
+  server.registerTool(
+    'change_galaxy',
+    {
+      description:
+        'Change the shared simulation and return the applied state. Spawning and particle edits can permanently change this run. Never retry blindly.',
+      inputSchema: { session, command: action },
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: true,
+        openWorldHint: false,
+        idempotentHint: false,
+      },
+    },
+    async (args) => {
+      const { body, status } = await invoke(args.session, args.command);
+      return result(body, status !== 200);
+    }
+  );
+  server.registerTool(
+    'galaxy_science',
+    {
+      description:
+        'Look up model assumptions, equations, limitations, papers, implementation locations and units. Omit topic for a list.',
+      inputSchema: { topic: z.string().optional() },
+      annotations: read,
+    },
+    async ({ topic }) => {
+      if (!topic)
+        return result({
+          topics: [...science.map((entry) => entry.topic), 'references', 'capabilities'],
+        });
+      if (topic === 'references') return result(references);
+      if (topic === 'capabilities') return result(capabilities);
+      const entry = science.find((item) => item.topic === topic);
+      return entry ? result(entry) : result({ error: 'Unknown topic.' }, true);
+    }
+  );
+
+  // Stateless MCP over HTTP. The browser owns the session, independently of the MCP client.
+  const transport = new WebStandardStreamableHTTPServerTransport({
+    sessionIdGenerator: undefined,
+    enableJsonResponse: true,
+    maxRequestBodySize: 16384,
+  });
+  await server.connect(transport);
+  try {
+    return await transport.handleRequest(request);
+  } finally {
+    await server.close();
+  }
+}

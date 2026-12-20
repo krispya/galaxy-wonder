@@ -1,9 +1,11 @@
+import { speeds } from '../../agent/limits';
 import {
   DARK_MATTER_COUNT,
   GAS_COUNT,
   MAX_DARK_MATTER_COUNT,
   MAX_GAS_COUNT,
 } from '../../halo/config';
+import { mountAgent } from './agent';
 import { mountHoleControls } from './hole-controls';
 import type { Readout } from './readout';
 import type { SendInput } from './view';
@@ -23,6 +25,7 @@ export function mountPanel(send: SendInput) {
           <button role="tab" id="controls-tab" aria-controls="controls" aria-keyshortcuts="2" title="Controls (2)">
             Controls
           </button>
+          <button role="tab" id="agent-tab" aria-controls="agent" aria-keyshortcuts="3" title="Agent (3)">Agent</button>
         </div>
         <pre id="stats" role="tabpanel" aria-labelledby="stats-tab" tabindex="0"></pre>
         <div id="controls" role="tabpanel" aria-labelledby="controls-tab">
@@ -54,6 +57,7 @@ export function mountPanel(send: SendInput) {
           </div>
           <section class="holes" aria-label="Black holes"></section>
         </div>
+        <section id="agent" role="tabpanel" aria-labelledby="agent-tab"></section>
       </div>
     </section>
   `;
@@ -66,15 +70,16 @@ export function mountPanel(send: SendInput) {
     tabs.forEach((tab, i) => {
       tab.setAttribute('aria-selected', String(i === index));
       tab.tabIndex = i === index ? 0 : -1;
-      panel.querySelector<HTMLElement>('#' + tab.getAttribute('aria-controls'))!.hidden = i !== index;
+      panel.querySelector<HTMLElement>('#' + tab.getAttribute('aria-controls'))!.hidden =
+        i !== index;
     });
   }
   tabs.forEach((tab, index) => {
     tab.addEventListener('click', () => select(index));
     tab.addEventListener('keydown', (event) => {
-      let next = 1 - index;
+      let next = (index + (event.key === 'ArrowLeft' ? -1 : 1) + tabs.length) % tabs.length;
       if (event.key === 'Home') next = 0;
-      else if (event.key === 'End') next = 1;
+      else if (event.key === 'End') next = tabs.length - 1;
       else if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
       event.preventDefault();
       select(next);
@@ -97,7 +102,7 @@ export function mountPanel(send: SendInput) {
     if (event.metaKey || event.ctrlKey || event.altKey || event.repeat) return;
     if (event.key === 'h') panel.hidden = !panel.hidden;
     if (event.key === 'd') box.click();
-    if (event.key === '1' || event.key === '2') {
+    if (event.key === '1' || event.key === '2' || event.key === '3') {
       panel.hidden = false;
       expand(true);
       const index = Number(event.key) - 1;
@@ -106,6 +111,7 @@ export function mountPanel(send: SendInput) {
     }
   });
 
+  const updateAgent = mountAgent(panel, send);
   const updateCounts = mountControls(panel, box, send);
   const updateHoles = mountHoleControls(panel, (input) => {
     send(input);
@@ -119,6 +125,7 @@ export function mountPanel(send: SendInput) {
     const stats = data.text.slice(split + 2);
     if (summary.textContent !== clock) summary.textContent = clock;
     if (readout.textContent !== stats) readout.textContent = stats;
+    updateAgent(data);
     updateCounts(data);
     updateHoles(data);
     updateScale(data.scale);
@@ -126,7 +133,6 @@ export function mountPanel(send: SendInput) {
 }
 
 function mountControls(panel: HTMLElement, box: HTMLInputElement, send: SendInput) {
-  const speeds = [0, 0.1, 0.25, 0.5, 1, 2, 5, 10, 25];
   const speed = panel.querySelector<HTMLInputElement>('#speed')!;
   const gas = panel.querySelector<HTMLInputElement>('#gas')!;
   const halo = panel.querySelector<HTMLInputElement>('#halo')!;
@@ -180,6 +186,11 @@ function mountControls(panel: HTMLElement, box: HTMLInputElement, send: SendInpu
   });
 
   return (data: Readout) => {
+    const level = speeds.findIndex((value) => value === data.speed);
+    if (level !== -1 && speed.valueAsNumber !== level) {
+      speed.valueAsNumber = level;
+      display(speed, data.speed === 0 ? 'paused' : data.speed + ' Myr/s');
+    }
     if (gasMass.textContent !== data.gasMass) gasMass.textContent = data.gasMass;
     if (haloMass.textContent !== data.darkMatterMass) haloMass.textContent = data.darkMatterMass;
     // Keep showing the measured mass during a drag, but never undo newer input.

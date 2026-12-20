@@ -24,7 +24,10 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm test
+      - run: pnpm test:relay
       - run: pnpm build
+        env:
+          VITE_AGENT_RELAY: ${{ vars.VITE_AGENT_RELAY }}
       - uses: actions/upload-pages-artifact@v5
         with:
           path: dist

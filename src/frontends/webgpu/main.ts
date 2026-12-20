@@ -5,9 +5,25 @@ import type { SendInput } from './view';
 if (import.meta.env.PROD && !window.crossOriginIsolated && window === window.top && navigator.gpu) {
   const workers = navigator.serviceWorker;
   if (workers && !workers.controller) {
-    // Only the next navigation can use the isolation headers.
-    workers.addEventListener('controllerchange', () => location.reload(), { once: true });
-    workers.register(`${import.meta.env.BASE_URL}isolation.js`).catch(console.warn);
+    // Only the next navigation gets the isolation headers. Don't mount an
+    // interactive menu that a late service worker reload would reset.
+    await new Promise<void>((resolve) => {
+      const timer = window.setTimeout(continueWithoutIsolation, 4000);
+      function reload() {
+        clearTimeout(timer);
+        location.reload();
+      }
+      function continueWithoutIsolation() {
+        clearTimeout(timer);
+        workers.removeEventListener('controllerchange', reload);
+        resolve();
+      }
+      workers.addEventListener('controllerchange', reload, { once: true });
+      workers.register(`${import.meta.env.BASE_URL}isolation.js`).catch((error) => {
+        console.warn(error);
+        continueWithoutIsolation();
+      });
+    });
   }
 }
 
@@ -26,7 +42,7 @@ async function connect(): Promise<SendInput> {
     if (ready) {
       worker.onerror = null;
       worker.onmessage = ({ data }) => report(data);
-      return (input) => worker.postMessage(input);
+      return (input) => worker.postMessage(input, input.type === 'agent' ? [input.port] : []);
     }
     worker.terminate();
     // A transferred canvas cannot acquire another context.

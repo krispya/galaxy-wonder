@@ -1,3 +1,5 @@
+import { editGalaxy, observeSession } from '../../agent/observe';
+import type { Command } from '../../agent/protocol';
 import { blackHoleActions, type SpawnBlackHole } from '../../black-holes/actions';
 import { cosmosActions, type ParticleCounts } from '../../cosmos/actions';
 import { MAX_DARK_MATTER_COUNT, MAX_GAS_COUNT } from '../../halo/config';
@@ -19,12 +21,16 @@ export type FrameRequest = {
   visible: boolean;
   counts?: ParticleCounts;
   spawns?: SpawnBlackHole[];
+  command?: Command;
   data: Float32Array<ArrayBuffer>;
 };
 export type FrameResponse = {
   rate: number;
   behind: boolean;
   frame?: Snapshot;
+  observation?: ReturnType<typeof observeSession>;
+  spawned?: number;
+  error?: string;
   data: Float32Array<ArrayBuffer>;
 };
 
@@ -48,32 +54,40 @@ spriteActions(world).attach();
 // The initial force solve seeds the camera target and establishes the first step at time zero.
 for (const system of simulationSchedule) system(world);
 let darkMatter = false;
+let revision = 0;
 
 self.onmessage = ({ data: request }: MessageEvent<FrameRequest>) => {
   const { now, speed, visible, counts, spawns, data } = request;
   timeActions(world).setSpeed(speed);
   updateTime(world, now, 0.1);
   const deadline = performance.now() + 30;
-  const { stepped, behind } = runSteps(world, simulationSchedule, () => performance.now() < deadline);
+  const { stepped, behind } = runSteps(
+    world,
+    simulationSchedule,
+    () => performance.now() < deadline
+  );
   const reply: FrameResponse = { rate: world.get(Pace)!.rate, behind, data };
   // Publish input at this instant, even between adaptive steps or while paused.
-  if (counts || spawns) {
-    if (counts) cosmos.setParticleCounts(counts);
-    if (spawns) for (const spawn of spawns) blackHoleActions(world).spawn(spawn);
+  if (counts) cosmos.setParticleCounts(counts);
+  if (spawns) for (const spawn of spawns) blackHoleActions(world).spawn(spawn);
+  const edit = request.command ? editGalaxy(world, request.command) : undefined;
+  const gasEdited = counts?.gas !== undefined || !!edit?.gasEdited;
+  const edited = counts || spawns || edit?.resized || edit?.spawned;
+  if (edited) {
     attachSprites(world);
-    observeGalaxy(world, { gasEdited: counts?.gas !== undefined, spawned: !!spawns });
+    observeGalaxy(world, { gasEdited, spawned: !!(spawns || edit?.spawned) });
   } else if (stepped || !data.length) observeGalaxy(world);
-  if (counts || spawns || stepped || visible !== darkMatter || !data.length) {
+  if (stepped || edited || (typeof request.command === 'object' && !edit?.error)) revision++;
+  if (edit?.error) reply.error = edit.error;
+  else if (request.command) {
+    reply.observation = observeSession(world, revision);
+    reply.spawned = edit?.spawned;
+  }
+  if (edited || stepped || visible !== darkMatter || !data.length) {
     // Gas needs 16 floats, a star needs 12 and dark matter needs 5.
     const capacity = 16 * MAX_GAS_COUNT + 5 * MAX_DARK_MATTER_COUNT;
     if (!data.length) reply.data = new Float32Array(capacity + FLOW_LENGTH);
-    reply.frame = snapshot(
-      world,
-      visible,
-      reply.data,
-      reply.data.subarray(capacity),
-      counts?.gas !== undefined
-    );
+    reply.frame = snapshot(world, visible, reply.data, reply.data.subarray(capacity), gasEdited);
     darkMatter = visible;
   }
   self.postMessage(reply, { transfer: [reply.data.buffer] });
