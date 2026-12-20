@@ -3,7 +3,12 @@ import { test } from 'node:test';
 import { BlackHole } from '../src/black-holes/traits';
 import { Mass, Position, Velocity } from '../src/bodies/traits';
 import { cameraActions, spriteActions } from '../src/frontends/webgpu/actions';
-import { createCamera, observeCamera, updateCamera } from '../src/frontends/webgpu/camera';
+import {
+  createCamera,
+  followTarget,
+  observeCamera,
+  updateCamera,
+} from '../src/frontends/webgpu/camera';
 import { formatReadout } from '../src/frontends/webgpu/readout';
 import type { Renderer } from '../src/frontends/webgpu/renderer';
 import { present, snapshot } from '../src/frontends/webgpu/snapshot';
@@ -105,13 +110,18 @@ await test('the zoom slider covers the camera range and stops a previous zoom', 
     [0.5, Math.sqrt(2000 * 1e-12)],
     [1, 1e-12],
   ]) {
+    const before = camera.zoomLevel;
     controls.scrubZoom(level);
+    assert.equal(camera.zoomLevel, before);
     updateCamera(camera, 1 / 60, 1);
+    assert.ok((camera.zoomLevel - before) * (level - camera.zoomLevel) > 0);
+    for (let i = 0; i < 30; i++) updateCamera(camera, 1 / 60, 1);
+    assert.equal(camera.zoomTarget, undefined);
     assert.ok(Math.abs(camera.orbit[0] / distance - 1) < 1e-6);
     assert.ok(Math.abs(formatReadout(world, 800).scale.zoom - level) < 1e-6);
   }
   controls.scrubZoom(initial.zoom);
-  updateCamera(camera, 1 / 60, 1);
+  for (let i = 0; i < 30; i++) updateCamera(camera, 1 / 60, 1);
   assert.equal(formatReadout(world, 800).scale.label, initial.label);
 });
 
@@ -171,16 +181,21 @@ test('agent zoom damps independently of frame rate and yields to manual zooms', 
   const camera = createCamera();
   world.add(OrbitCamera(camera));
   const actions = cameraActions(world);
-  for (const fps of [30, 60, 120]) {
-    actions.scrubZoom(0);
+  for (const fps of [10, 30, 60, 120]) {
+    actions.zoomTo(0);
+    updateCamera(camera, 1, 1);
     actions.zoom(-1);
     actions.zoomTo(1);
     for (let i = 0; i < fps / 10; i++) updateCamera(camera, 1 / fps, 1);
-    assert.ok(Math.abs(camera.zoomLevel - (1 - Math.exp(-0.8))) < 1e-6);
+    assert.ok(camera.zoomLevel > 0 && camera.zoomLevel < 0.04);
+    // Repeated requests for the same destination must not restart the glide.
+    actions.zoomTo(1);
+    for (let i = 0; i < (4 * fps) / 10; i++) updateCamera(camera, 1 / fps, 1);
     const halfway = camera.zoomLevel;
+    assert.ok(Math.abs(halfway - 0.5) < 1e-6);
     actions.zoomTo(0.25);
     assert.equal(camera.zoomLevel, halfway);
-    for (let i = 0; i < fps * 2; i++) {
+    for (let i = 0; i < fps; i++) {
       const before = camera.zoomLevel;
       updateCamera(camera, 1 / fps, 1);
       assert.ok(camera.zoomLevel <= before && camera.zoomLevel >= 0.25 - 1e-7);
@@ -196,7 +211,47 @@ test('agent zoom damps independently of frame rate and yields to manual zooms', 
   assert.equal(camera.zoomTarget, undefined);
   actions.zoomTo(1);
   actions.scrubZoom(0.4);
+  assert.ok(Math.abs(observeCamera(camera, 1, false).zoomTarget!.zoomLevel - 0.4) < 1e-6);
+  updateCamera(camera, 0.5, 1);
   assert.equal(camera.zoomTarget, undefined);
+});
+
+test('a view command glides focus and zoom together and freezes during placement', (t) => {
+  const world = createWorld();
+  t.after(() => world.destroy());
+  const camera = createCamera();
+  const renderer = { layers: { darkMatter: { visible: false } } } as Renderer;
+  world.add(OrbitCamera(camera), WebGPURenderer(renderer));
+  const state = () => observeCamera(camera, 1, false);
+  camera.focusId = 2;
+  followTarget(camera, [10, 0, 0], 0);
+  const start = state().zoomLevel;
+  cameraActions(world).setView({ action: 'setView', target: 'galaxy', spanKpc: 0.001 }, 1);
+  const goal = state().zoomTarget!;
+  assert.equal(state().transitioning, true);
+  function frame(seconds: number) {
+    followTarget(camera, [0, 0, 0], seconds);
+    updateCamera(camera, seconds, 1);
+  }
+  for (let i = 0; i < 30; i++) {
+    frame(1 / 30);
+    const pan = 1 - camera.target[0] / 10;
+    const zoom = (camera.zoomLevel - start) / (goal.zoomLevel - start);
+    assert.ok(Math.abs(pan - zoom) < 1e-6);
+    if (i === 14) {
+      camera.placing = true;
+      const before = camera.orbit[0];
+      frame(1);
+      assert.equal(camera.orbit[0], before);
+      assert.ok(Math.abs(camera.target[0] - 5) < 1e-6);
+      camera.placing = false;
+    }
+  }
+  assert.equal(camera.target[0], 0);
+  assert.equal(state().distance, goal.distance);
+  assert.equal(state().transitioning, false);
+  camera.focusId = 2;
+  assert.equal(state().transitioning, true);
 });
 
 test('view presets use live radii, synchronize visibility and reject unavailable sizes atomically', (t) => {

@@ -3,7 +3,7 @@ import type { Command } from '../../agent/protocol';
 import { BlackHole } from '../../black-holes/traits';
 import { Position } from '../../bodies/traits';
 import { Measurements } from '../../measurements/traits';
-import { distanceForSpan, zoomDistance } from './camera';
+import { aimZoom, distanceForSpan, zoomDistance } from './camera';
 import { OrbitCamera, Sprite, WebGPURenderer } from './traits';
 
 /** New samples need stable keys before the next snapshot, even when time is paused. */
@@ -22,12 +22,6 @@ export const spriteActions = createActions((world) => ({
     world.get(WebGPURenderer)!.layers.darkMatter.visible = visible;
   },
 }));
-
-function aimZoom(world: World, distance: number) {
-  const camera = world.get(OrbitCamera)!;
-  camera.spin.zoom = camera.spin.wheel = camera.zooming = 0;
-  camera.zoomTarget = distance;
-}
 
 export const cameraActions = createActions((world) => ({
   /** Cycle in label order, including offscreen holes and skipping merged ones. */
@@ -63,12 +57,8 @@ export const cameraActions = createActions((world) => ({
     camera.zooming = direction;
   },
 
-  /** Follow the finger directly while the ruler is being dragged. */
-  scrubZoom: (level: number) => {
-    world.get(OrbitCamera)!.zoomLevel = level;
-  },
-
-  zoomTo: (level: number) => aimZoom(world, zoomDistance(level)),
+  scrubZoom: (level: number) => aimZoom(world.get(OrbitCamera)!, zoomDistance(level), true),
+  zoomTo: (level: number) => aimZoom(world.get(OrbitCamera)!, zoomDistance(level)),
 
   /** Frame the currently displayed sample once. Only change the view after validating it. */
   setView: (command: Extract<Command, { action: 'setView' }>, aspect: number) => {
@@ -89,10 +79,10 @@ export const cameraActions = createActions((world) => ({
       const distance = distanceForSpan(spanKpc, aspect);
       if (distance === undefined)
         return 'Outside the camera range. Check camera.minSpanKpc and camera.maxSpanKpc.';
-      aimZoom(world, distance);
+      aimZoom(world.get(OrbitCamera)!, distance);
     }
     if (target) world.get(OrbitCamera)!.focusId = 1;
     if (target || darkMatterVisible !== undefined)
-      spriteActions(world).setDarkMatter(darkMatterVisible ?? (target === 'halo'));
+      spriteActions(world).setDarkMatter(darkMatterVisible ?? target === 'halo');
   },
 }));

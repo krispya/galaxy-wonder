@@ -72,7 +72,7 @@ The optional `target` centers on the primary black hole and frames a diameter wi
 
 The state includes `measurements.stellarRadius90`, `gasRadius90` and `darkMatterRadius90`. Each estimates the three-dimensional radius enclosing 90% of that component's current mass about the primary, in kpc. Zero means empty or unresolved. `halfMassRadius` is the stellar half-mass radius. `initialVirialRadius` is the fixed radius used to seed the halo at 200 times the critical density.
 
-Both `zoomTo` and `setView` ease toward the requested scale, even with the simulation clock paused. `camera.spanKpc`, `distance` and `zoomLevel` describe the current view. During motion, `camera.zoomTarget` contains the destination in those same units. It becomes `null` when the camera settles or the user takes over. Check the current view before confirming arrival.
+Focus and zoom commands ease in and out together over one second of visible camera motion, even with the simulation clock paused. New commands start from the current view. `camera.spanKpc`, `distance` and `zoomLevel` describe the current view. During a zoom, `camera.zoomTarget` contains the destination in those same units. Wait for `camera.transitioning` to become false and check the current view before confirming arrival. Dragging the ruler takes over with a shorter damping time.
 
 ### MCP
 

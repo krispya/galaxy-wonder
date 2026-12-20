@@ -5,6 +5,21 @@ const nearest = 1e-12;
 const farthest = 2000;
 const halfHeight = Math.tan((25 * Math.PI) / 180);
 
+// Avoid leaving a transition active for an extra frame from rounding 30 × 1/30.
+function advance(elapsed: number, seconds: number) {
+  const next = elapsed + seconds;
+  return next >= 1 - 1e-9 ? 1 : next;
+}
+
+// Focus and zoom travel together for one second. Smoothstep on the remaining
+// fraction gives zero velocity at both ends and an exact stop at any scale.
+function remaining(elapsed: number) {
+  const t = Math.max(0, 1 - elapsed);
+  return t * t * (3 - 2 * t);
+}
+
+type ZoomTarget = { from: number; distance: number; elapsed: number; scrubbing: boolean };
+
 function zoomLevel(distance: number) {
   return Math.log(farthest / distance) / Math.log(farthest / nearest);
 }
@@ -37,7 +52,7 @@ export function distanceForSpan(spanKpc: number, aspect: number) {
 }
 
 /**
- * A camera that slowly orbits a target. Dragging the ruler sets the distance directly.
+ * A camera that slowly orbits a target. Dragging the ruler uses a fast damped response.
  * Turns, pinches, wheel and arrow key movements ease out.
  */
 export function createCamera() {
@@ -55,17 +70,10 @@ export function createCamera() {
     spin: { theta: 0, phi: 0, zoom: 0, wheel: 0 },
     // Which way a held arrow key zooms, in for -1 and out for 1
     zooming: 0,
-    // A programmatic destination in kpc. Manual gestures take over from the current frame.
-    zoomTarget: undefined as number | undefined,
+    zoomTarget: undefined as ZoomTarget | undefined,
     // Equal distances along the slider change the viewing distance by equal factors.
     get zoomLevel() {
       return zoomLevel(this.orbit[0]);
-    },
-    set zoomLevel(level: number) {
-      this.zoomTarget = undefined;
-      this.orbit[0] = zoomDistance(level);
-      this.spin.zoom = 0;
-      this.spin.wheel = 0;
     },
     view: mat4.create(),
     projection: mat4.create(),
@@ -85,6 +93,30 @@ export function createCamera() {
 export type Camera = ReturnType<typeof createCamera>;
 const up = vec3.fromValues(0, 1, 0);
 
+export function aimZoom(camera: Camera, distance: number, scrubbing = false) {
+  camera.spin.zoom = camera.spin.wheel = camera.zooming = 0;
+  const goal = camera.zoomTarget;
+  if (goal?.distance === distance && goal.scrubbing === scrubbing) return;
+  const from = camera.orbit[0];
+  camera.zoomTarget = from === distance ? undefined : { from, distance, elapsed: 0, scrubbing };
+}
+
+function advanceZoom(camera: Camera, seconds: number) {
+  const goal = camera.zoomTarget;
+  if (!goal || seconds <= 0) return;
+  const { orbit } = camera;
+  // Interpolate log distance so each factor of ten takes the same share of the move.
+  // A continuously moving pointer needs to catch up without restarting the ease-in.
+  goal.elapsed = advance(goal.elapsed, seconds);
+  const start = goal.scrubbing ? orbit[0] : goal.from;
+  const weight = goal.scrubbing ? Math.exp(-36 * seconds) : remaining(goal.elapsed);
+  const gap = Math.log(start / goal.distance) * weight;
+  if (weight === 0 || (goal.scrubbing && Math.abs(gap) < 1e-5)) {
+    orbit[0] = goal.distance;
+    camera.zoomTarget = undefined;
+  } else orbit[0] = goal.distance * Math.exp(gap);
+}
+
 export function observeCamera(camera: Camera, aspect: number, darkMatterVisible: boolean) {
   const { focusId, orbit, zoomTarget } = camera;
   function scale(distance: number) {
@@ -98,7 +130,9 @@ export function observeCamera(camera: Camera, aspect: number, darkMatterVisible:
     darkMatterVisible,
     minSpanKpc: spanAt(nearest, aspect),
     maxSpanKpc: spanAt(farthest, aspect),
-    zoomTarget: zoomTarget === undefined ? null : scale(zoomTarget),
+    zoomTarget: zoomTarget ? scale(zoomTarget.distance) : null,
+    transitioning:
+      !!zoomTarget || camera.pan.elapsed < 1 || (camera.pan.id !== 0 && camera.pan.id !== focusId),
   };
 }
 
@@ -126,13 +160,8 @@ export function followTarget(camera: Camera, position: Vec3, seconds: number) {
     pan.id = focusId;
   }
   if (pan.elapsed < 1) {
-    if (!camera.placing) pan.elapsed = Math.min(1, pan.elapsed + seconds);
-    // Fit the critically damped response into one second, even at horizon-scale zoom.
-    if (pan.elapsed === 1) vec3.zero(pan.offset);
-    else {
-      const t = (7 * pan.elapsed) / (1 - pan.elapsed);
-      vec3.scale(pan.offset, pan.from, (1 + t) * Math.exp(-t));
-    }
+    if (!camera.placing) pan.elapsed = advance(pan.elapsed, seconds);
+    vec3.scale(pan.offset, pan.from, remaining(pan.elapsed));
   }
   vec3.add(target, position, pan.offset);
 }
@@ -161,15 +190,7 @@ export function updateCamera(camera: Camera, seconds: number, aspect: number) {
   const share = 1 - 0.95 ** (60 * seconds);
   const { orbit, spin } = camera;
   const previous = orbit[0] / camera.magnification;
-  // Dampen the logarithmic distance so a journey of many decades stays smooth.
-  // Snap the last imperceptible gap to leave an exact, stationary destination.
-  if (camera.zoomTarget !== undefined) {
-    const remaining = Math.log(orbit[0] / camera.zoomTarget) * Math.exp(-8 * seconds);
-    if (Math.abs(remaining) < 1e-5) {
-      orbit[0] = camera.zoomTarget;
-      camera.zoomTarget = undefined;
-    } else orbit[0] = camera.zoomTarget * Math.exp(remaining);
-  }
+  advanceZoom(camera, seconds);
   spin.zoom += 2 * camera.zooming * seconds;
   // Apply 95% of a wheel scroll in a quarter second at any frame rate.
   const wheel = spin.wheel * (1 - Math.exp(-12 * seconds));
@@ -198,5 +219,11 @@ export function updateCamera(camera: Camera, seconds: number, aspect: number) {
   const distance = orbit[0] / camera.magnification;
   camera.shimmerLag = (camera.shimmerLag + Math.log(distance / previous)) * Math.exp(-10 * seconds);
   // Keep passing stars in view inside the last parsec.
-  mat4.perspectiveZO(camera.projection, camera.fov, aspect, Math.min(0.0001, 0.01 * orbit[0]), 5000);
+  mat4.perspectiveZO(
+    camera.projection,
+    camera.fov,
+    aspect,
+    Math.min(0.0001, 0.01 * orbit[0]),
+    5000
+  );
 }
