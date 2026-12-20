@@ -117,6 +117,16 @@ test(
       arguments: { topic: 'black-hole-accretion' },
     });
     assert.match(JSON.stringify(model.content), /stv2056/);
+    const halo = { action: 'setView', target: 'halo', darkMatterVisible: true };
+    assert.deepEqual(await (await other.post(halo)).json(), { echo: halo });
+    assert.equal((await other.post({ action: 'setView', spanKpc: -1 })).status, 400);
+    const frame = { action: 'setView', spanKpc: 25, darkMatterVisible: false };
+    const result = await client.callTool({
+      name: 'change_galaxy',
+      arguments: { session: other.link, command: frame },
+    });
+    assert.equal(result.isError, false);
+    assert.deepEqual(other.commands.slice(-2), [halo, frame]);
     assert.equal((await fetch(base + '/science/no-such-model')).status, 404);
     assert.match(
       await (await fetch(base + '/references')).text(),

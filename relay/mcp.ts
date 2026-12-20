@@ -26,7 +26,7 @@ export async function mcp(request: Request, invoke: Invoke) {
     'observe_galaxy',
     {
       description:
-        'Read a shared tab. Time in Myr, distances in kpc, masses in solar masses and mass rates per Myr.',
+        'Read a shared tab. State includes stellar, gas and dark matter radii enclosing 90% of their mass. Camera includes darkMatterVisible, spanKpc and zoomTarget. Time in Myr, distances in kpc, masses in solar masses and mass rates per Myr.',
       inputSchema: { session, query },
       annotations: read,
     },
@@ -39,7 +39,7 @@ export async function mcp(request: Request, invoke: Invoke) {
     'change_galaxy',
     {
       description:
-        'Change the shared simulation and return the applied state. Spawning and particle edits can permanently change this run. Never retry blindly.',
+        'Change the shared simulation. Use setView for visual feedback, including framing the halo or galaxy, setting the visible span and showing dark matter. camera.zoomTarget is null once the zoom settles. Spawning and particle edits can permanently change this run. Never retry blindly.',
       inputSchema: { session, command: action },
       annotations: {
         readOnlyHint: false,

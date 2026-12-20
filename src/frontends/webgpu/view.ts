@@ -5,7 +5,7 @@ import { timeActions } from '../../time/actions';
 import { Pace } from '../../time/traits';
 import { createWorld } from '../../world';
 import { cameraActions, spriteActions } from './actions';
-import { createCamera, placementOffset } from './camera';
+import { createCamera, observeCamera, placementOffset } from './camera';
 import { formatReadout, type Readout } from './readout';
 import { createRenderer } from './renderer';
 import { schedule } from './schedule';
@@ -20,7 +20,7 @@ type Input =
   | { type: 'resize'; width: number; height: number; ratio: number }
   | { type: 'visibility'; hidden: boolean }
   | { type: 'turn'; theta: number; phi: number }
-  | { type: 'zoomTo'; level: number }
+  | { type: 'zoomTo' | 'scrubZoom'; level: number }
   | { type: 'zoom'; amount: number }
   | { type: 'zoomDirection'; direction: number }
   | { type: 'speed'; speed: number }
@@ -29,7 +29,7 @@ type Input =
   | { type: 'spawn'; x: number; y: number; mass: number; infall: boolean }
   | { type: 'focus'; id: number }
   | { type: 'cycleFocus'; direction: -1 | 1 }
-  | { type: 'darkMatter' };
+  | { type: 'darkMatter'; visible: boolean };
 
 export type SendInput = (input: Input) => void;
 
@@ -73,6 +73,7 @@ export async function startView(
   let height = canvas.height;
   let changed = false;
   let initialized = false;
+  const aspect = () => canvas.width / canvas.height;
 
   function requestSnapshot() {
     if (!data || (hidden && !active)) return;
@@ -83,10 +84,19 @@ export async function startView(
     sent = waiting;
     waiting = undefined;
     const command = sent?.command;
-    if (typeof command === 'object' && command.action === 'setSpeed')
-      timeActions(world).setSpeed(command.speed);
+    if (sent && typeof command === 'object') {
+      if (command.action === 'setSpeed') timeActions(world).setSpeed(command.speed);
+      if (command.action === 'zoomTo') camera.zoomTo(command.level);
+      if (command.action === 'setView') {
+        const error = camera.setView(command, aspect());
+        if (error) {
+          replyTo(sent, { error });
+          sent = undefined;
+        }
+      }
+    }
     const request: FrameRequest = {
-      command,
+      command: sent?.command,
       now: performance.now(),
       data,
       speed: world.get(Pace)!.speed,
@@ -115,12 +125,9 @@ export async function startView(
       if (!state) replyTo(sent, { error: reply.error ?? 'No observation.' });
       else {
         const orbitCamera = world.get(OrbitCamera)!;
-        if (typeof command === 'object') {
-          if (command.action === 'focus') orbitCamera.focusId = command.id;
-          if (command.action === 'zoomTo') camera.zoomTo(command.level);
-        }
-        const { focusId, zoomLevel, orbit } = orbitCamera;
-        const view = { focusId, zoomLevel, distance: orbit[0], theta: orbit[1], phi: orbit[2] };
+        if (typeof command === 'object' && command.action === 'focus')
+          orbitCamera.focusId = command.id;
+        const view = observeCamera(orbitCamera, aspect(), renderer.layers.darkMatter.visible);
         const stamp = { elapsed: state.elapsed, revision: state.revision };
         const result =
           command === 'camera'
@@ -153,6 +160,8 @@ export async function startView(
           next.markers.length ||
           next.text !== lastReadout?.text ||
           next.speed !== lastReadout.speed ||
+          next.darkMatterVisible !== lastReadout.darkMatterVisible ||
+          next.scale.zoom !== lastReadout.scale.zoom ||
           next.scale.label !== lastReadout.scale.label ||
           next.edit !== lastReadout.edit
         ) {
@@ -208,8 +217,9 @@ export async function startView(
       case 'turn':
         camera.turn(input.theta, input.phi);
         break;
+      case 'scrubZoom':
       case 'zoomTo':
-        camera.zoomTo(input.level);
+        camera[input.type](input.level);
         changed = true;
         break;
       case 'zoom':
@@ -247,7 +257,8 @@ export async function startView(
         changed = true;
         break;
       case 'darkMatter':
-        spriteActions(world).toggleDarkMatter();
+        spriteActions(world).setDarkMatter(input.visible);
+        changed = true;
         break;
     }
   };

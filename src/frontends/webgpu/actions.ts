@@ -1,6 +1,9 @@
 import { createActions, getEntityId, Not, R, Self, type World } from 'koota';
+import type { Command } from '../../agent/protocol';
 import { BlackHole } from '../../black-holes/traits';
 import { Position } from '../../bodies/traits';
+import { Measurements } from '../../measurements/traits';
+import { distanceForSpan, zoomDistance } from './camera';
 import { OrbitCamera, Sprite, WebGPURenderer } from './traits';
 
 /** New samples need stable keys before the next snapshot, even when time is paused. */
@@ -15,11 +18,16 @@ export function attachSprites(world: World) {
 export const spriteActions = createActions((world) => ({
   attach: () => attachSprites(world),
 
-  toggleDarkMatter: () => {
-    const { darkMatter } = world.get(WebGPURenderer)!.layers;
-    darkMatter.visible = !darkMatter.visible;
+  setDarkMatter: (visible: boolean) => {
+    world.get(WebGPURenderer)!.layers.darkMatter.visible = visible;
   },
 }));
+
+function aimZoom(world: World, distance: number) {
+  const camera = world.get(OrbitCamera)!;
+  camera.spin.zoom = camera.spin.wheel = camera.zooming = 0;
+  camera.zoomTarget = distance;
+}
 
 export const cameraActions = createActions((world) => ({
   /** Cycle in label order, including offscreen holes and skipping merged ones. */
@@ -42,17 +50,49 @@ export const cameraActions = createActions((world) => ({
 
   /** A change in the logarithm of the viewing distance. Reversing cancels the previous zoom. */
   zoom: (amount: number) => {
-    const { spin } = world.get(OrbitCamera)!;
+    const camera = world.get(OrbitCamera)!;
+    camera.zoomTarget = undefined;
+    const { spin } = camera;
     if (spin.wheel * amount < 0) spin.wheel = 0;
     spin.wheel += amount;
   },
 
   setZoomDirection: (direction: number) => {
-    world.get(OrbitCamera)!.zooming = direction;
+    const camera = world.get(OrbitCamera)!;
+    if (direction) camera.zoomTarget = undefined;
+    camera.zooming = direction;
   },
 
-  /** Jump to an absolute zoom level, from zero at the widest view to one at the closest. */
-  zoomTo: (level: number) => {
+  /** Follow the finger directly while the ruler is being dragged. */
+  scrubZoom: (level: number) => {
     world.get(OrbitCamera)!.zoomLevel = level;
+  },
+
+  zoomTo: (level: number) => aimZoom(world, zoomDistance(level)),
+
+  /** Frame the currently displayed sample once. Only change the view after validating it. */
+  setView: (command: Extract<Command, { action: 'setView' }>, aspect: number) => {
+    const { target, darkMatterVisible } = command;
+    let { spanKpc } = command;
+    if (target && spanKpc === undefined) {
+      const { stellarRadius90, darkMatterRadius90, gasRadius90 } = world.get(Measurements)!;
+      const radius = {
+        halo: darkMatterRadius90,
+        galaxy: stellarRadius90 || gasRadius90,
+        gas: gasRadius90,
+      }[target];
+      if (!radius) return 'No measurable ' + target + ' radius. Specify spanKpc instead.';
+      // Leave room on both sides of the diameter, including perspective near the edge.
+      spanKpc = 2.5 * radius;
+    }
+    if (spanKpc !== undefined) {
+      const distance = distanceForSpan(spanKpc, aspect);
+      if (distance === undefined)
+        return 'Outside the camera range. Check camera.minSpanKpc and camera.maxSpanKpc.';
+      aimZoom(world, distance);
+    }
+    if (target) world.get(OrbitCamera)!.focusId = 1;
+    if (target || darkMatterVisible !== undefined)
+      spriteActions(world).setDarkMatter(darkMatterVisible ?? (target === 'halo'));
   },
 }));

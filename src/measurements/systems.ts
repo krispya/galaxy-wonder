@@ -18,21 +18,38 @@ export function measureGalaxy(world: World, force = false) {
   const center = hole?.get(Position) ?? { x: 0, y: 0, z: 0 };
   const bulk = hole?.get(Velocity) ?? { x: 0, y: 0, z: 0 };
 
+  // Reuse logarithmic shells for each component. They resolve about 10 pc at the
+  // nucleus and 1% in the outskirts, without sorting particles on every sample.
+  const shells = new Float64Array(1024);
+  function addMass(x: number, y: number, z: number, mass: number) {
+    const shell = Math.round(100 * Math.log1p(Math.sqrt(x * x + y * y + z * z)));
+    shells[Math.min(shell, shells.length - 1)] += mass;
+  }
+  function radiusAt(mass: number) {
+    let shell = 0;
+    let enclosed = shells[0];
+    while (enclosed < mass && shell < shells.length - 1) enclosed += shells[++shell];
+    return Math.expm1(shell / 100);
+  }
+
   const totals = { gasMass: 0, metals: 0, darkMatterMass: 0, stellarMass: 0, formed: 0 };
-  const clouds = world.query(R(Gas, Mass));
-  clouds.each((gas, { value }) => {
+  const clouds = world.query(R(Gas, Mass, Position));
+  clouds.each((gas, { value }, p) => {
+    addMass(p.x - center.x, p.y - center.y, p.z - center.z, value);
     totals.gasMass += value;
     totals.metals += gas.metals * value;
   });
+  const gasRadius90 = radiusAt(0.9 * totals.gasMass);
 
-  const halo = world.query(DarkMatter, R(Mass));
-  halo.each(({ value }) => {
+  shells.fill(0);
+  const halo = world.query(DarkMatter, R(Mass, Position));
+  halo.each(({ value }, p) => {
+    addMass(p.x - center.x, p.y - center.y, p.z - center.z, value);
     totals.darkMatterMass += value;
   });
+  const darkMatterRadius90 = radiusAt(0.9 * totals.darkMatterMass);
 
-  // Logarithmic shells resolve about 10 pc at the nucleus and 1% in the outskirts.
-  // Accumulating mass avoids sorting the stars for every measurement.
-  const shells = new Float64Array(1024);
+  shells.fill(0);
   // The stars' angular momentum about the center. Its direction is the disk's axis
   const spin = { x: 0, y: 0, z: 0 };
   const stars = world.query(R(Star, Mass, Position, Velocity));
@@ -40,8 +57,7 @@ export function measureGalaxy(world: World, force = false) {
     const x = position.x - center.x;
     const y = position.y - center.y;
     const z = position.z - center.z;
-    const shell = Math.round(100 * Math.log1p(Math.sqrt(x * x + y * y + z * z)));
-    shells[Math.min(shell, shells.length - 1)] += value;
+    addMass(x, y, z, value);
     totals.stellarMass += value;
     const vx = velocity.x - bulk.x;
     const vy = velocity.y - bulk.y;
@@ -54,10 +70,8 @@ export function measureGalaxy(world: World, force = false) {
     if (star.age < 10) totals.formed += star.birthMass;
   });
 
-  let shell = 0;
-  let enclosed = shells[0];
-  while (enclosed < totals.stellarMass / 2) enclosed += shells[++shell];
-  const halfMassRadius = Math.expm1(shell / 100);
+  const halfMassRadius = radiusAt(0.5 * totals.stellarMass);
+  const stellarRadius90 = radiusAt(0.9 * totals.stellarMass);
 
   // How fast the stars from half to twice the half mass radius go around the axis, against the
   // circular speed there. A circular orbit's speed squared is its radius times the pull toward
@@ -98,6 +112,9 @@ export function measureGalaxy(world: World, force = false) {
     darkMatterCount: halo.length,
     starCount: stars.length,
     halfMassRadius,
+    stellarRadius90,
+    gasRadius90,
+    darkMatterRadius90,
     rotation: ring.circular > 0 ? ring.around / Math.sqrt(ring.mass * ring.circular) : 0,
     metallicity: totals.gasMass ? totals.metals / totals.gasMass : 0,
     formationRate: elapsed ? totals.formed / Math.min(10, elapsed) : 0,

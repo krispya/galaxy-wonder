@@ -42,7 +42,7 @@ Append live routes to the galaxy link (`/s/{session}`). Public routes start at t
 | --- | --- | --- |
 | `GET /state` | Live | Time, revision, speed, galaxy measurements, black holes and camera |
 | `GET /black-holes` | Live | Physical positions, mass, feeding, luminosity and merger history |
-| `GET /camera` | Live | Focus, zoom, distance and orbit angles |
+| `GET /camera` | Live | Focus, zoom, physical span, destination, dark matter visibility, distance and orbit angles |
 | `POST /actions` | Live | State after applying the JSON action, including the new ID for a spawn |
 | `GET /capabilities` | Public | Command schemas, units and limits |
 | `GET /science`, `GET /science/{topic}` | Public | Equations, model assumptions, interpretation and limitations |
@@ -56,9 +56,23 @@ The relay handles live HTTP and MCP calls in arrival order for each galaxy. A fu
 {"action":"spawnBlackHole","mass":1000000,"offset":[2,0,0],"around":1,"infall":false}
 {"action":"focus","id":2}
 {"action":"zoomTo","level":0.15}
+{"action":"setView","target":"halo"}
+{"action":"setView","target":"galaxy"}
+{"action":"setView","darkMatterVisible":false}
+{"action":"setView","spanKpc":20,"darkMatterVisible":true}
 ```
 
 Send one JSON object per POST. Distances are kpc, masses are solar masses, time is Myr and mass rates are per Myr. The simulator measures galaxy-wide properties every 0.5 Myr and after population edits. Revision advances with physics updates and applied agent changes. It does not track each rendered camera frame.
+
+### Showing a scale or component
+
+Use `setView` through HTTP or `change_galaxy`. Setting `darkMatterVisible` alone shows or hides the layer and leaves particle counts, focus and zoom alone. Set `spanKpc` to frame a physical length across the shorter side of the screen at the current focus. For example, 0.001 frames one parsec. Check `camera.minSpanKpc` and `camera.maxSpanKpc` for the current screen.
+
+The optional `target` centers on the primary black hole and frames a diameter with a 25% margin. `halo` shows dark matter. `galaxy` frames the stars, falling back to gas when there is no measurable stellar radius. `gas` frames the gas. Both hide dark matter. Explicit visibility and span override those defaults. This frames the current sample once and leaves the user free to move the camera.
+
+The state includes `measurements.stellarRadius90`, `gasRadius90` and `darkMatterRadius90`. Each estimates the three-dimensional radius enclosing 90% of that component's current mass about the primary, in kpc. Zero means empty or unresolved. `halfMassRadius` is the stellar half-mass radius. `initialVirialRadius` is the fixed radius used to seed the halo at 200 times the critical density.
+
+Both `zoomTo` and `setView` ease toward the requested scale, even with the simulation clock paused. `camera.spanKpc`, `distance` and `zoomLevel` describe the current view. During motion, `camera.zoomTarget` contains the destination in those same units. It becomes `null` when the camera settles or the user takes over. Check the current view before confirming arrival.
 
 ### MCP
 

@@ -4,6 +4,7 @@ Galaxy Wonder runs an isolated galaxy in the visitor's WebGPU tab. Opening the p
 Choosing an assistant or Copy prompt in Agent starts live access. Use the galaxy link in the prompt for current measurements, units and routes.
 Loopback links work only on the simulator computer. Without a relay, use window.galaxy in the existing simulator tab. If you cannot read the session, report that clearly. Only confirm a live connection after receiving the current state.
 Use the same link as the session argument of observe_galaxy or change_galaxy. Shared requests run in arrival order.
+For a requested visual change, use setView with target (halo, galaxy or gas), spanKpc or darkMatterVisible. The halo preset shows dark matter. Check camera.zoomTarget for an in-progress zoom and camera.spanKpc for the current short screen dimension. State includes stellarRadius90, gasRadius90 and darkMatterRadius90 in measurements, all in kpc.
 The public resources below need no session. Distinguish simulated measurements, model assumptions and cited research.
 
 - [Models, equations and limitations](./agent/science.json)

@@ -15,6 +15,10 @@ export const Measurements = trait({
   darkMatterCount: 0,
   metallicity: 0,
   halfMassRadius: 0,
+  // Approximate three-dimensional radii enclosing 90% of each component's mass, in kpc.
+  stellarRadius90: 0,
+  gasRadius90: 0,
+  darkMatterRadius90: 0,
   rotation: 0,
   formationRate: 0,
   due: 0,

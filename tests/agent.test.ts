@@ -7,7 +7,11 @@ import { relayOrigin } from '../src/agent/relay';
 import { BlackHole } from '../src/black-holes/traits';
 import { Mass, Position, Velocity } from '../src/bodies/traits';
 import { chatLink, connectionPrompt, phoneQuestion } from '../src/frontends/webgpu/questions';
+import { Gas } from '../src/gas/traits';
+import { VIRIAL_RADIUS } from '../src/halo/config';
+import { DarkMatter } from '../src/halo/traits';
 import { measureGalaxy } from '../src/measurements/systems';
+import { Star } from '../src/stars/traits';
 import { Pace, Time } from '../src/time/traits';
 import { createWorld } from '../src/world';
 
@@ -90,6 +94,9 @@ test('the agent accepts only known commands in simulation units', () => {
     { action: 'spawnBlackHole', offset: [-2, 0, 1.5], mass: 1e6, around: 1 },
     { action: 'focus', id: 2 },
     { action: 'zoomTo', level: 1 },
+    { action: 'setView', darkMatterVisible: false },
+    { action: 'setView', target: 'halo' },
+    { action: 'setView', target: 'galaxy', spanKpc: 0.001, darkMatterVisible: true },
   ])
     assert.deepEqual(command.parse(input), input);
   for (const input of [
@@ -103,8 +110,47 @@ test('the agent accepts only known commands in simulation units', () => {
     { action: 'spawnBlackHole', offset: [1, 0, 0], mass: 1e15 },
     { action: 'focus', id: 0 },
     { action: 'zoomTo', level: NaN },
+    { action: 'setView' },
+    { action: 'setView', darkMatterVisible: 1 },
+    { action: 'setView', target: 'elsewhere' },
+    { action: 'setView', spanKpc: 0 },
+    { action: 'setView', spanKpc: Infinity },
+    { action: 'setView', spanKpc: 10, level: 1 },
   ])
     assert.equal(command.safeParse(input).success, false);
+});
+
+test('agents measure all three mass profiles about the primary even with the halo hidden', (t) => {
+  const world = createWorld();
+  t.after(() => world.destroy());
+  world.spawn(BlackHole, Position({ x: 5 }));
+  const measure = () => {
+    measureGalaxy(world, true);
+    return observeSession(world, 1).measurements;
+  };
+  const empty = measure();
+  assert.equal(empty.stellarRadius90, 0);
+  assert.equal(empty.gasRadius90, 0);
+  assert.equal(empty.darkMatterRadius90, 0);
+  assert.equal(empty.initialVirialRadius, VIRIAL_RADIUS);
+  // 90% of the mass lies within the second shell despite the distant outlier.
+  for (const [r, m] of [
+    [1, 5],
+    [2, 4],
+    [100, 1],
+  ]) {
+    const mass = Mass({ value: m });
+    world.spawn(Star, mass, Position({ x: 5 + r }), Velocity);
+    world.spawn(Gas, mass, Position({ x: 5, y: 3 * r }));
+    world.spawn(DarkMatter, mass, Position({ x: 5, z: 10 * r }));
+  }
+  const sizes = measure();
+  assert.ok(Math.abs(sizes.halfMassRadius - 1) < 0.01);
+  assert.ok(Math.abs(sizes.stellarRadius90 - 2) < 0.02);
+  assert.ok(Math.abs(sizes.gasRadius90 - 6) < 0.04);
+  assert.ok(Math.abs(sizes.darkMatterRadius90 - 20) < 0.11);
+  world.query(DarkMatter).destroyAll();
+  assert.equal(measure().darkMatterRadius90, 0);
 });
 
 test('observations use physical positions and acknowledge paused edits', (t) => {

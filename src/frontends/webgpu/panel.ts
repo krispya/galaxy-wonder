@@ -97,7 +97,7 @@ export function mountPanel(send: SendInput) {
   compact.addEventListener('change', () => expand(!compact.matches));
   summary.addEventListener('click', () => expand(details.hasAttribute('hidden')));
 
-  box.addEventListener('change', () => send({ type: 'darkMatter' }));
+  box.addEventListener('change', () => send({ type: 'darkMatter', visible: box.checked }));
   window.addEventListener('keydown', (event) => {
     if (event.metaKey || event.ctrlKey || event.altKey || event.repeat) return;
     if (event.key === 'h') panel.hidden = !panel.hidden;
@@ -186,6 +186,7 @@ function mountControls(panel: HTMLElement, box: HTMLInputElement, send: SendInpu
   });
 
   return (data: Readout) => {
+    box.checked = data.darkMatterVisible;
     const level = speeds.findIndex((value) => value === data.speed);
     if (level !== -1 && speed.valueAsNumber !== level) {
       speed.valueAsNumber = level;
@@ -227,7 +228,7 @@ function mountScale(panel: HTMLElement, send: SendInput) {
     if (!event.isPrimary || !bar.hasPointerCapture(event.pointerId)) return;
     target = Math.min(1, Math.max(0, target + (event.clientX - x) / bar.clientWidth));
     x = event.clientX;
-    send({ type: 'zoomTo', level: target });
+    send({ type: 'scrubZoom', level: target });
   });
   bar.addEventListener('keydown', (event) => {
     if (event.key === 'Home') send({ type: 'zoomTo', level: 0 });

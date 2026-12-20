@@ -3,6 +3,7 @@ import { blackHoleActions } from '../black-holes/actions';
 import { BlackHole } from '../black-holes/traits';
 import { Position } from '../bodies/traits';
 import { cosmosActions } from '../cosmos/actions';
+import { VIRIAL_RADIUS } from '../halo/config';
 import { Measurements } from '../measurements/traits';
 import { Pace, Time } from '../time/traits';
 import { maxHoles } from './limits';
@@ -62,7 +63,7 @@ export function observeSession(world: World, revision: number) {
     elapsed: world.get(Time)!.elapsed,
     speed,
     rate,
-    measurements,
+    measurements: { ...measurements, initialVirialRadius: VIRIAL_RADIUS },
     blackHoles: holes,
   };
 }

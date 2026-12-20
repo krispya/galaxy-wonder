@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { BlackHole } from '../src/black-holes/traits';
 import { Mass, Position, Velocity } from '../src/bodies/traits';
 import { cameraActions, spriteActions } from '../src/frontends/webgpu/actions';
-import { createCamera, updateCamera } from '../src/frontends/webgpu/camera';
+import { createCamera, observeCamera, updateCamera } from '../src/frontends/webgpu/camera';
 import { formatReadout } from '../src/frontends/webgpu/readout';
 import type { Renderer } from '../src/frontends/webgpu/renderer';
 import { present, snapshot } from '../src/frontends/webgpu/snapshot';
@@ -11,6 +11,7 @@ import { OrbitCamera, Playback, WebGPURenderer } from '../src/frontends/webgpu/t
 import { Gas } from '../src/gas/traits';
 import { DarkMatter } from '../src/halo/traits';
 import { measureGalaxy } from '../src/measurements/systems';
+import { Measurements } from '../src/measurements/traits';
 import { Star } from '../src/stars/traits';
 import { Time } from '../src/time/traits';
 import { energyOf, NEUTRAL_WEIGHT, SOLAR_METALLICITY } from '../src/units';
@@ -104,12 +105,12 @@ await test('the zoom slider covers the camera range and stops a previous zoom', 
     [0.5, Math.sqrt(2000 * 1e-12)],
     [1, 1e-12],
   ]) {
-    controls.zoomTo(level);
+    controls.scrubZoom(level);
     updateCamera(camera, 1 / 60, 1);
     assert.ok(Math.abs(camera.orbit[0] / distance - 1) < 1e-6);
     assert.ok(Math.abs(formatReadout(world, 800).scale.zoom - level) < 1e-6);
   }
-  controls.zoomTo(initial.zoom);
+  controls.scrubZoom(initial.zoom);
   updateCamera(camera, 1 / 60, 1);
   assert.equal(formatReadout(world, 800).scale.label, initial.label);
 });
@@ -137,4 +138,93 @@ await test('the ruler stays fixed while its label follows the center plane throu
     // Three significant digits round the displayed length by at most 0.5%.
     assert.ok(Math.abs(projected / scale.width - 1) < 0.005);
   }
+});
+
+test('physical framing matches the projected short edge at galaxy and close-up scales', (t) => {
+  const world = createWorld();
+  t.after(() => world.destroy());
+  const camera = createCamera();
+  world.add(OrbitCamera(camera));
+  const actions = cameraActions(world);
+  for (const aspect of [16 / 9, 390 / 844]) {
+    for (const spanKpc of [450, 20, 0.1, 1e-6, 1e-10]) {
+      const previous = camera.orbit[0];
+      assert.equal(actions.setView({ action: 'setView', spanKpc }, aspect), undefined);
+      const goal = observeCamera(camera, aspect, false).zoomTarget!;
+      assert.ok(Math.abs(goal.spanKpc / spanKpc - 1) < 1e-10);
+      assert.equal(camera.orbit[0], previous);
+      updateCamera(camera, 1 / 60, aspect);
+      assert.ok((camera.orbit[0] - previous) * (goal.distance - camera.orbit[0]) > 0);
+      for (let i = 0; i < 150; i++) updateCamera(camera, 1 / 60, aspect);
+      const view = observeCamera(camera, aspect, false);
+      assert.equal(view.zoomTarget, null);
+      assert.equal(view.distance, goal.distance);
+      const projected = (2 * view.distance) / Math.max(camera.projection[0], camera.projection[5]);
+      assert.ok(Math.abs(projected / spanKpc - 1) < 1e-6);
+    }
+  }
+});
+
+test('agent zoom damps independently of frame rate and yields to manual zooms', (t) => {
+  const world = createWorld();
+  t.after(() => world.destroy());
+  const camera = createCamera();
+  world.add(OrbitCamera(camera));
+  const actions = cameraActions(world);
+  for (const fps of [30, 60, 120]) {
+    actions.scrubZoom(0);
+    actions.zoom(-1);
+    actions.zoomTo(1);
+    for (let i = 0; i < fps / 10; i++) updateCamera(camera, 1 / fps, 1);
+    assert.ok(Math.abs(camera.zoomLevel - (1 - Math.exp(-0.8))) < 1e-6);
+    const halfway = camera.zoomLevel;
+    actions.zoomTo(0.25);
+    assert.equal(camera.zoomLevel, halfway);
+    for (let i = 0; i < fps * 2; i++) {
+      const before = camera.zoomLevel;
+      updateCamera(camera, 1 / fps, 1);
+      assert.ok(camera.zoomLevel <= before && camera.zoomLevel >= 0.25 - 1e-7);
+    }
+    assert.equal(camera.zoomTarget, undefined);
+    assert.ok(Math.abs(camera.zoomLevel - 0.25) < 1e-7);
+  }
+  actions.zoomTo(1);
+  actions.zoom(0.1);
+  assert.equal(camera.zoomTarget, undefined);
+  actions.zoomTo(1);
+  actions.setZoomDirection(-1);
+  assert.equal(camera.zoomTarget, undefined);
+  actions.zoomTo(1);
+  actions.scrubZoom(0.4);
+  assert.equal(camera.zoomTarget, undefined);
+});
+
+test('view presets use live radii, synchronize visibility and reject unavailable sizes atomically', (t) => {
+  const world = createWorld();
+  t.after(() => world.destroy());
+  const camera = createCamera();
+  const renderer = { layers: { darkMatter: { visible: false } } } as Renderer;
+  world.add(OrbitCamera(camera), WebGPURenderer(renderer));
+  const { setView } = cameraActions(world);
+  const view = () => observeCamera(camera, 1, formatReadout(world, 800).darkMatterVisible);
+  camera.focusId = 2;
+  const original = view();
+  assert.match(setView({ action: 'setView', target: 'halo' }, 1)!, /No measurable/);
+  assert.match(setView({ action: 'setView', spanKpc: 1e9, darkMatterVisible: true }, 1)!, /range/);
+  assert.deepEqual(view(), original);
+  world.set(Measurements, { gasRadius90: 25, darkMatterRadius90: 160 });
+  setView({ action: 'setView', target: 'halo' }, 1);
+  assert.equal(camera.focusId, 1);
+  assert.equal(view().darkMatterVisible, true);
+  assert.ok(Math.abs(view().zoomTarget!.spanKpc - 400) < 1e-8);
+  setView({ action: 'setView', darkMatterVisible: false }, 1);
+  setView({ action: 'setView', darkMatterVisible: false }, 1);
+  assert.equal(view().darkMatterVisible, false);
+  assert.ok(Math.abs(view().zoomTarget!.spanKpc - 400) < 1e-8);
+  setView({ action: 'setView', target: 'galaxy' }, 1);
+  assert.ok(Math.abs(view().zoomTarget!.spanKpc - 62.5) < 1e-8);
+  world.set(Measurements, { stellarRadius90: 4 });
+  setView({ action: 'setView', target: 'galaxy', darkMatterVisible: true }, 1);
+  assert.equal(view().darkMatterVisible, true);
+  assert.ok(Math.abs(view().zoomTarget!.spanKpc - 10) < 1e-8);
 });

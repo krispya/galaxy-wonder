@@ -33,7 +33,42 @@ export const action = z.discriminatedUnion('action', [
       .describe('True starts at rest relative to the host. Defaults to orbit.'),
   }),
   z.strictObject({ action: z.literal('focus'), id: holeId }),
-  z.strictObject({ action: z.literal('zoomTo'), level: z.number().min(0).max(1) }),
+  z.strictObject({
+    action: z.literal('zoomTo'),
+    level: z
+      .number()
+      .min(0)
+      .max(1)
+      .describe('Ease to a logarithmic zoom from 0 (wide) to 1 (close).'),
+  }),
+  z
+    .strictObject({
+      action: z.literal('setView'),
+      target: z
+        .enum(['halo', 'galaxy', 'gas'])
+        .optional()
+        .describe(
+          'Center on the primary and frame 90% of the mass with a margin. Halo shows dark matter. Galaxy frames stars, falling back to gas. Galaxy and gas hide dark matter.'
+        ),
+      spanKpc: z
+        .number()
+        .positive()
+        .optional()
+        .describe(
+          'Ease to this many kpc across the shorter screen dimension at the focus. Overrides automatic framing.'
+        ),
+      darkMatterVisible: z
+        .boolean()
+        .optional()
+        .describe(
+          'Show or hide dark matter without changing particles. Overrides the target default.'
+        ),
+    })
+    .refine(
+      ({ target, spanKpc, darkMatterVisible }) =>
+        target !== undefined || spanKpc !== undefined || darkMatterVisible !== undefined,
+      { message: 'Specify target, spanKpc or darkMatterVisible.' }
+    ),
 ]);
 
 export const query = z.enum(['state', 'black-holes', 'camera']);
@@ -50,7 +85,19 @@ export const capabilities = {
       'Specify gas or darkMatter or both. Stars and gas share the gas budget. The response includes actual counts.',
     spawnBlackHole:
       'Use a nonzero offset. At most ' + maxHoles + ' simultaneous holes via the API.',
-    zoomTo: 'Logarithmic distance from 0 (wide) to 1 (close).',
+    zoomTo:
+      'Logarithmic distance from 0 (wide) to 1 (close). camera.zoomTarget reports the destination during motion.',
+    setView:
+      'Supply target, spanKpc or darkMatterVisible, or combine them. A span alone keeps the current focus. See camera.minSpanKpc and camera.maxSpanKpc for the current screen.',
+  },
+  measurements: {
+    halfMassRadius: 'Stellar half-mass radius.',
+    stellarRadius90: 'Radius enclosing 90% of stellar mass.',
+    gasRadius90: 'Radius enclosing 90% of gas mass.',
+    darkMatterRadius90: 'Radius enclosing 90% of dark matter mass, even when hidden.',
+    initialVirialRadius: 'Fixed initial halo radius at 200 times the critical density.',
+    radii:
+      'Three-dimensional kpc about the primary. Live radii use logarithmic shells. Zero means empty or unresolved.',
   },
   units: {
     elapsed: 'Myr',
@@ -58,6 +105,8 @@ export const capabilities = {
     rate: 'Myr/s',
     mass: 'solar masses',
     distance: 'kpc',
+    radii: 'kpc',
+    spanKpc: 'kpc across the shorter screen dimension at the focus',
     formationRate: 'solar masses/Myr',
     accretionRate: 'solar masses/Myr',
     inflowRate: 'solar masses/Myr',

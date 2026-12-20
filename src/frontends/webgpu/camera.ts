@@ -3,6 +3,38 @@ import { mat4, spherical, type Vec3, vec3 } from 'math';
 // The closest view is inside the shadow of even the first black hole.
 const nearest = 1e-12;
 const farthest = 2000;
+const halfHeight = Math.tan((25 * Math.PI) / 180);
+
+function zoomLevel(distance: number) {
+  return Math.log(farthest / distance) / Math.log(farthest / nearest);
+}
+
+export function zoomDistance(level: number) {
+  return farthest * (nearest / farthest) ** level;
+}
+
+// Narrow the lens from 200 pc down to a few AU to keep passing stars in view.
+function magnification(distance: number) {
+  const focus = Math.min(1, Math.max(0, Math.log10(0.2 / distance) / 7));
+  return 1 + 1.4 * focus * focus * (3 - 2 * focus);
+}
+
+function spanAt(distance: number, aspect: number) {
+  return (2 * distance * halfHeight * Math.min(1, aspect)) / magnification(distance);
+}
+
+/** Invert the changing field of view in log distance, from halo to horizon scales. */
+export function distanceForSpan(spanKpc: number, aspect: number) {
+  if (spanKpc < spanAt(nearest, aspect) || spanKpc > spanAt(farthest, aspect)) return;
+  let low = nearest;
+  let high = farthest;
+  for (let i = 0; i < 50; i++) {
+    const mid = Math.sqrt(low * high);
+    if (spanAt(mid, aspect) < spanKpc) low = mid;
+    else high = mid;
+  }
+  return (low + high) / 2;
+}
 
 /**
  * A camera that slowly orbits a target. Dragging the ruler sets the distance directly.
@@ -23,12 +55,15 @@ export function createCamera() {
     spin: { theta: 0, phi: 0, zoom: 0, wheel: 0 },
     // Which way a held arrow key zooms, in for -1 and out for 1
     zooming: 0,
+    // A programmatic destination in kpc. Manual gestures take over from the current frame.
+    zoomTarget: undefined as number | undefined,
     // Equal distances along the slider change the viewing distance by equal factors.
     get zoomLevel() {
-      return Math.log(farthest / this.orbit[0]) / Math.log(farthest / nearest);
+      return zoomLevel(this.orbit[0]);
     },
     set zoomLevel(level: number) {
-      this.orbit[0] = farthest * (nearest / farthest) ** level;
+      this.zoomTarget = undefined;
+      this.orbit[0] = zoomDistance(level);
       this.spin.zoom = 0;
       this.spin.wheel = 0;
     },
@@ -37,7 +72,7 @@ export function createCamera() {
     magnification: 1,
     shimmerLag: 0,
     get fov() {
-      return 2 * Math.atan(Math.tan((25 * Math.PI) / 180) / this.magnification);
+      return 2 * Math.atan(halfHeight / this.magnification);
     },
   };
   // Looks across the disk at a low angle. The halo spins about the y axis, so the disk forms flat
@@ -49,6 +84,23 @@ export function createCamera() {
 
 export type Camera = ReturnType<typeof createCamera>;
 const up = vec3.fromValues(0, 1, 0);
+
+export function observeCamera(camera: Camera, aspect: number, darkMatterVisible: boolean) {
+  const { focusId, orbit, zoomTarget } = camera;
+  function scale(distance: number) {
+    return { distance, zoomLevel: zoomLevel(distance), spanKpc: spanAt(distance, aspect) };
+  }
+  return {
+    focusId,
+    ...scale(orbit[0]),
+    theta: orbit[1],
+    phi: orbit[2],
+    darkMatterVisible,
+    minSpanKpc: spanAt(nearest, aspect),
+    maxSpanKpc: spanAt(farthest, aspect),
+    zoomTarget: zoomTarget === undefined ? null : scale(zoomTarget),
+  };
+}
 
 /** Subtract the target before rotating so horizon-scale offsets survive a long pan. */
 export function viewPosition(camera: Camera, x: number, y: number, z: number): Vec3 {
@@ -109,6 +161,15 @@ export function updateCamera(camera: Camera, seconds: number, aspect: number) {
   const share = 1 - 0.95 ** (60 * seconds);
   const { orbit, spin } = camera;
   const previous = orbit[0] / camera.magnification;
+  // Dampen the logarithmic distance so a journey of many decades stays smooth.
+  // Snap the last imperceptible gap to leave an exact, stationary destination.
+  if (camera.zoomTarget !== undefined) {
+    const remaining = Math.log(orbit[0] / camera.zoomTarget) * Math.exp(-8 * seconds);
+    if (Math.abs(remaining) < 1e-5) {
+      orbit[0] = camera.zoomTarget;
+      camera.zoomTarget = undefined;
+    } else orbit[0] = camera.zoomTarget * Math.exp(remaining);
+  }
   spin.zoom += 2 * camera.zooming * seconds;
   // Apply 95% of a wheel scroll in a quarter second at any frame rate.
   const wheel = spin.wheel * (1 - Math.exp(-12 * seconds));
@@ -132,10 +193,7 @@ export function updateCamera(camera: Camera, seconds: number, aspect: number) {
     view[12 + row] = -(view[row] * x + view[4 + row] * y + view[8 + row] * z);
   }
   view[14] -= orbit[0];
-  // Inside the star field the remaining trip produces very little parallax.
-  // Gradually narrow the lens from 200 pc down to a few AU.
-  const focus = Math.min(1, Math.max(0, Math.log10(0.2 / orbit[0]) / 7));
-  camera.magnification = 1 + 1.4 * focus * focus * (3 - 2 * focus);
+  camera.magnification = magnification(orbit[0]);
   // Ease the glints through the change in log scale without slowing the camera.
   const distance = orbit[0] / camera.magnification;
   camera.shimmerLag = (camera.shimmerLag + Math.log(distance / previous)) * Math.exp(-10 * seconds);

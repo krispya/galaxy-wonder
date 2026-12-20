@@ -6,7 +6,7 @@ import { Pace, Time } from '../../time/traits';
 import { hydrogenDensity, SOLAR_METALLICITY } from '../../units';
 import { viewPosition } from './camera';
 import { formatDistance, formatValue, mass } from './format';
-import { Marker, OrbitCamera } from './traits';
+import { Marker, OrbitCamera, WebGPURenderer } from './traits';
 
 function rate(perMyr: number, format = formatValue) {
   return `${format(perMyr / 1e6)} M☉/yr`;
@@ -115,6 +115,7 @@ export function formatReadout(world: World, height: number, edit = 0) {
   }
   return {
     speed,
+    darkMatterVisible: world.get(WebGPURenderer)?.layers?.darkMatter?.visible ?? false,
     sample: {
       elapsed,
       gas: gasMass,
