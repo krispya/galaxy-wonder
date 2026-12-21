@@ -172,6 +172,59 @@ export const gasCloudCode = /* wgsl */ `
     return smoothstep(2.0, 22.0, pixels);
   }
 
+  fn envelopeShare(pixels: f32, volume: f32) -> f32 {
+    return smoothstep(0.9, 2.8, pixels) * (1.0 - smoothstep(32.0, 72.0, pixels)) * (1.0 - volume);
+  }
+
+  // One extended cloud surrounds the four bright pockets of each young population.
+  fn nebulaEnvelope(
+    center: vec3f, tint: vec3f, seed: u32, age: f32, birthRadius: f32, corner: vec2f,
+  ) -> Varyings {
+    var out: Varyings;
+    let view = frame.view * vec4f(center, 1.0);
+    let depth = -view.z;
+    if (depth <= 0.0) { return out; }
+    let pixels = layer.size * frame.scale / (depth * frame.pixel);
+    let share = envelopeShare(pixels, nebulaShare(center));
+    if (share <= 0.0) { return out; }
+
+    let radius = nurseryRadius(age, birthRadius);
+    let shape = scatter(seed ^ 0x7cc391e9u) + 0.5;
+    let angle = shape.x * 6.283185;
+    let axis = vec3f(cos(angle), 0.0, sin(angle));
+    let stretch = mix(0.16, 0.82, shape.y);
+    let projected = footprint(corner, axis, 1.0, stretch);
+    let wanted = 2.0 * radius * frame.scale / depth;
+    let placed = placeQuad(frame.projection * view, projected.xy, wanted, layer.smallest);
+    // Spread some of the pocket light across the larger cloud area.
+    let scale = 0.5 * layer.size / radius;
+    out.tint = nebulaTint(tint) * (13.0 * scale * scale * share * placed.kept / projected.z);
+    out.position = placed.position;
+    out.corner = corner;
+    out.depth = depth;
+    out.glowRadius = 0.5 * wanted / frame.pixel;
+    out.parent = vec4f(center, radius);
+    out.front = vec4f(axis, stretch);
+    return out;
+  }
+
+  fn envelopeLight(in: Varyings) -> vec4f {
+    let r2 = dot(in.corner, in.corner);
+    if (r2 >= 1.0) { discard; }
+    let offset = footprint(in.corner, in.front.xyz, 1.0, in.front.w).xy;
+    let world = in.parent.xyz + in.parent.w * (vec4f(offset, 0.0, 0.0) * frame.view).xyz;
+    // Sample in galaxy coordinates so overlapping envelopes share banks and gaps.
+    let q = world * vec3f(0.68, 1.17, 0.78);
+    let mip = max(1.8, log2(in.parent.w * f32(textureDimensions(clouds).x) / in.glowRadius));
+    let cloud = textureSampleLevel(clouds, repeating, q, mip).rg;
+    let folds = smoothstep(0.07, 0.62, cloud.y);
+    let bank = smoothstep(0.13, 0.90, sqrt(30.0 * cloud.x) + 0.26 * folds);
+    let edge = max(0.0, 1.0 - r2 / mix(0.62, 1.0, bank));
+    let haze = edge * edge * (0.14 + 0.57 * bank + 0.29 * folds);
+    let color = mix(vec3f(0.49, 0.34, 0.59), vec3f(0.85, 0.39, 0.52), bank);
+    return vec4f(color * haze * in.tint.r, in.depth);
+  }
+
   fn nebulaRay(pixel: vec2f) -> vec3f {
     let uv = (pixel - 0.5 * frame.viewport) * vec2f(1.0, -1.0) / frame.scale;
     return normalize((vec4f(uv, -1.0, 0.0) * frame.view).xyz);
@@ -286,6 +339,7 @@ export const gasCloudCode = /* wgsl */ `
 
   // Return light and its depth for foreground dust and lensing.
   fn nebula(in: Varyings) -> vec4f {
+    if (in.glowRadius > 0.0) { return envelopeLight(in); }
     // Soften distant stellar nurseries as the camera enters the nuclear gas.
     let tint = nebulaTint(in.tint);
     let glowShare = 1.0 - 0.90 * in.rimStyle.w;

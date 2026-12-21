@@ -16,6 +16,12 @@ export const nebulaBoundsCode = /* wgsl */ `
     return frame.nebulaVolume * (1.0 - smoothstep(1.50, nebulaEdge - nebulaCell, length(p - frame.origin)));
   }
 
+  fn nurseryRadius(age: f32, birthRadius: f32) -> f32 {
+    let cleared = smoothstep(0.4, 5.5, age);
+    let birth = smoothstep(0.08, 0.48, birthRadius);
+    return mix(0.60, 0.91, cleared) * mix(0.89, 1.14, birth);
+  }
+
   fn nebulaFlowUV(p: vec3f, size: u32) -> vec3f {
     return clamp(p / f32(size) + 0.5, vec3f(0.025), vec3f(0.975));
   }
@@ -59,10 +65,10 @@ const depositCode = /* wgsl */ `
     if (glow <= 0.0) { return; }
 
     let p = vec3f(positions[at], positions[at + 1u], positions[at + 2u]) - nebulaOrigin();
-    let cleared = smoothstep(0.4, 5.5, ages[row]);
+    let age = ages[row];
+    let cleared = smoothstep(0.4, 5.5, age);
     let shape = scatter(mixBits(u32(keys[row])) ^ 0x7cc391e9u) + 0.5;
-    let birth = smoothstep(0.08, 0.48, birthRadii[row]);
-    let radius = mix(0.60, 0.91, cleared) * mix(0.89, 1.14, birth);
+    let radius = nurseryRadius(age, birthRadii[row]);
     // Broad cavities vary in size, orientation and how far they open on either side.
     let angle = shape.x * 6.283185;
     let axis = vec2f(cos(angle), sin(angle));

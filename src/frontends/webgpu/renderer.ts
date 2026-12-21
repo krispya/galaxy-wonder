@@ -437,6 +437,8 @@ const pointCode = /* wgsl */ `
       return sampleStar(particle, center, key, leaf / 4u, light, weight, corner, 0.0);
     }
 
+    if (leaf == 4u) { return nebulaEnvelope(center, tint, seed, age, birthRadii[particle], corner); }
+
     // Leave bright clearing fronts for close-up detail and the distant view.
     let radius = birthRadii[particle];
     let association = scatter(key) * associationRadius(radius, age);
@@ -490,8 +492,11 @@ const pointCode = /* wgsl */ `
     // One or two bright fronts dominate while the other pockets fill in the cloud.
     let strength = array(1.86, 1.22, 0.63, 0.29);
     let rank = (leaf + (seed >> 27u)) & 3u;
-    let light = mix(1.0, strength[rank], resolved * mix(0.48, 0.88, shape.x));
-    out.tint = tint * (light * placed.kept / projected.z);
+    let peak = strength[rank];
+    let light = mix(1.0, peak, resolved * mix(0.48, 0.88, shape.x));
+    let diffuse = mix(0.42, 0.22, smoothstep(0.29, 1.86, peak)) * envelopeShare(pixels, out.rimStyle.w);
+    let compact = 1.0 - diffuse;
+    out.tint = tint * (compact * light * placed.kept / projected.z);
     return out;
   }
 
@@ -922,12 +927,12 @@ export async function createRenderer(canvas: HTMLCanvasElement | OffscreenCanvas
    */
   function createLayer(
     columns: Columns,
-    shape: 'glow' | 'darkMatter' | 'star',
+    shape: 'gas' | 'nebula' | 'darkMatter' | 'star',
     smallest = 0,
     sharpness = 0,
     size = 0
   ): PointLayer {
-    const leaves = shape === 'glow' ? 4 : shape === 'star' ? 64 : 1;
+    const leaves = shape === 'nebula' ? 5 : shape === 'star' ? 64 : 1;
     const uniforms = device.createBuffer({
       size: 32,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
@@ -952,7 +957,7 @@ export async function createRenderer(canvas: HTMLCanvasElement | OffscreenCanvas
             // Gas shares the stellar age slot with the incident light vector.
             columns === gasColumns ? columns.incident : columns.age,
             columns.birthRadius,
-            shape === 'glow' ? columns.dust : columns.state,
+            shape === 'gas' ? columns.dust : columns.state,
           ].map((buffer, i) => ({ binding: i + 1, resource: { buffer } })),
         ],
       }),
@@ -1318,8 +1323,8 @@ export async function createRenderer(canvas: HTMLCanvasElement | OffscreenCanvas
     layers: {
       darkMatter: createLayer(createColumns(MAX_DARK_MATTER_COUNT, 'darkMatter'), 'darkMatter'),
       // Three samples across even a distant cloud keep it visible as it moves between texels.
-      gas: createLayer(gasColumns, 'glow', 6),
-      nebulae: createLayer(nebulae, 'glow', 1, 3, NEBULA_DIAMETER),
+      gas: createLayer(gasColumns, 'gas', 6),
+      nebulae: createLayer(nebulae, 'nebula', 1, 3, NEBULA_DIAMETER),
       stars: createLayer(stars, 'star'),
     },
     // Flashes add their light before the lens bends it
