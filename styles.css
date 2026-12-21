@@ -74,6 +74,13 @@ body {
   white-space: pre;
 }
 
+.summary .clock,
+.summary::before,
+.summary::after {
+  /* Keep the button as the click target when the clock text changes. */
+  pointer-events: none;
+}
+
 .summary::after {
   content: 'menu ▸';
   position: absolute;

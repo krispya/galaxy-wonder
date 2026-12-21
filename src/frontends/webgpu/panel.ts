@@ -16,7 +16,7 @@ export function mountPanel(send: SendInput) {
   panel.className = 'panel';
   panel.innerHTML = `
     <section class="menu" aria-label="Simulation">
-      <button class="summary" aria-label="Simulation menu" aria-controls="details"></button>
+      <button class="summary" aria-label="Simulation menu" aria-controls="details"><span class="clock"></span></button>
       <div id="details">
         <div role="tablist" aria-label="Simulation">
           <button role="tab" id="stats-tab" aria-controls="stats" aria-keyshortcuts="1" title="Stats (1)">
@@ -62,6 +62,7 @@ export function mountPanel(send: SendInput) {
     </section>
   `;
   const summary = panel.querySelector<HTMLButtonElement>('.summary')!;
+  const clock = summary.querySelector('.clock')!;
   const box = panel.querySelector<HTMLInputElement>('[type="checkbox"]')!;
   const details = panel.querySelector<HTMLElement>('#details')!;
   const readout = panel.querySelector('pre')!;
@@ -121,9 +122,9 @@ export function mountPanel(send: SendInput) {
   document.body.appendChild(panel);
   return (data: Readout) => {
     const split = data.text.indexOf('\n\n');
-    const clock = data.text.slice(0, split);
+    const clockText = data.text.slice(0, split);
     const stats = data.text.slice(split + 2);
-    if (summary.textContent !== clock) summary.textContent = clock;
+    if (clock.textContent !== clockText) clock.textContent = clockText;
     if (readout.textContent !== stats) readout.textContent = stats;
     updateAgent(data);
     updateCounts(data);
