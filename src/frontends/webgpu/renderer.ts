@@ -1,5 +1,5 @@
 import { MAX_DARK_MATTER_COUNT, MAX_GAS_COUNT } from '../../halo/config';
-import type { Camera } from './camera';
+import type { Camera } from './camera/rig';
 import { countGridSize, darkMatterCode, densityColorCode, haloBlend } from './dark-matter';
 import { createDustTextures } from './dust';
 import { gasCloudCode } from './gas-clouds';

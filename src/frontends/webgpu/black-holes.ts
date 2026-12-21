@@ -1,31 +1,18 @@
 import { Not, R, Self, type World } from 'koota';
-import { vec3 } from 'math';
 import { SEED_MASS } from '../../black-holes/config';
 import { innerPeriod } from '../../black-holes/radiation';
 import { BlackHole } from '../../black-holes/traits';
 import { Position } from '../../bodies/traits';
 import { Pace, Time } from '../../time/traits';
-import { followTarget } from './camera';
+import { CameraControls, OrbitCamera } from './camera/traits';
 import { createLens } from './lens';
-import { Marker, OrbitCamera, WebGPURenderer } from './traits';
-
-function focusedHole(world: World) {
-  const camera = world.get(OrbitCamera)!;
-  const selected = world
-    .query(BlackHole, Marker)
-    .toArray()
-    .find((body) => body.get(BlackHole)!.id === camera.focusId);
-  if (selected) return selected;
-  const fallback = world.queryFirst(Marker, BlackHole);
-  if (fallback) camera.controls.focusId = fallback.get(BlackHole)!.id;
-  return fallback;
-}
+import { Marker, WebGPURenderer } from './traits';
 
 /**
  * Sinking can move the black hole to a different gas neighbor in one step. Follow it with
  * a critically damped spring so the camera keeps its velocity across those jumps.
  */
-export function followBlackHoles(world: World) {
+export function updateMarkers(world: World) {
   world
     .query(Position, BlackHole, Not(Marker))
     .select(R(Position), Self)
@@ -49,18 +36,12 @@ export function followBlackHoles(world: World) {
       velocity.set(axis, (velocity.at(axis) - frequency * change) * decay);
     }
   });
-
-  const selected = focusedHole(world);
-  if (!selected) return;
-  const { position } = selected.get(Marker)!;
-  followTarget(camera, position, seconds);
-  vec3.copy(world.get(WebGPURenderer)!.origin, camera.target);
 }
 
 /** Project every emitter. Only background lensing and the camera follow the selection. */
 export function drawBlackHoles(world: World) {
   const renderer = world.get(WebGPURenderer)!;
-  const camera = world.get(OrbitCamera)!;
+  const { focusId } = world.get(CameraControls)!;
   const { speed, seconds } = world.get(Pace)!;
   const elapsed = world.get(Time)!.elapsed;
   const lenses = renderer.lenses;
@@ -105,5 +86,5 @@ export function drawBlackHoles(world: World) {
     lens.heat += blend * (hole.eddingtonRatio ** 0.1 - lens.heat);
     lenses.push(lens);
   });
-  renderer.lens = lenses.find((lens) => lens.id === camera.focusId) ?? lenses[0] ?? createLens();
+  renderer.lens = lenses.find((lens) => lens.id === focusId) ?? lenses[0] ?? createLens();
 }

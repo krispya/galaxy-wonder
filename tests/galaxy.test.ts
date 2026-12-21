@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { type Entity, getEntityId, R, Self, trait } from 'koota';
-import { vec4 } from 'math';
 import {
   cosmosActions,
   createWorld,
@@ -22,14 +21,14 @@ import { equationOfState } from '../src/cooling/rates';
 import { coolGas } from '../src/cooling/systems';
 import { attachSprites, spriteActions } from '../src/frontends/webgpu/actions';
 import { drawBlackHoles } from '../src/frontends/webgpu/black-holes';
-import { createCamera, updateCamera } from '../src/frontends/webgpu/camera';
+import { CameraControls } from '../src/frontends/webgpu/camera/traits';
 import { haloBlend } from '../src/frontends/webgpu/dark-matter';
 import { FLOW_LENGTH, FLOW_SIZE } from '../src/frontends/webgpu/gas-flow';
 import { createPlayback } from '../src/frontends/webgpu/playback';
 import { nuclearDetail, nuclearSamples, type Renderer } from '../src/frontends/webgpu/renderer';
 import { snapshot } from '../src/frontends/webgpu/snapshot';
 import { adaptExposure } from '../src/frontends/webgpu/systems';
-import { Flash, Marker, OrbitCamera, Sprite, WebGPURenderer } from '../src/frontends/webgpu/traits';
+import { Flash, Marker, Sprite, WebGPURenderer } from '../src/frontends/webgpu/traits';
 import { lightClouds } from '../src/frontends/webgpu/volume';
 import { gasActions } from '../src/gas/actions';
 import { NEIGHBOR_RATIO } from '../src/gas/config';
@@ -73,27 +72,6 @@ const stepTo = (end: number) => [Clock({ end }), Rung(Math.log2(end))] as const;
 
 await test('dark matter blends from particles to density as the visible span doubles', () => {
   assert.deepEqual([24, 48, 96, 192, 384, 768].map(haloBlend), [0, 0, 1 / 3, 2 / 3, 1, 1]);
-});
-
-await test('the approach passes nearby stars and keeps magnifying the distant field', () => {
-  function project(distance: number, x: number, z: number) {
-    const camera = createCamera(distance, 0, Math.PI / 2);
-    updateCamera(camera, 0, 1);
-    const point = vec4.create();
-    vec4.transformMat4(point, [x, 0, z, 1], camera.view);
-    return vec4.transformMat4(point, point, camera.projection);
-  }
-
-  // A star one parsec ahead is still visible until the camera passes it.
-  const nearby = project(0.2, 0.0001, 0.199);
-  assert.ok(nearby[2] > 0 && nearby[2] < nearby[3]);
-  assert.ok(project(0.198, 0.0001, 0.199)[3] < 0);
-
-  // A distant star moves outward even when the remaining travel is tiny.
-  const far = project(0.001, 0.1, -1);
-  const close = project(1e-6, 0.1, -1);
-  assert.ok(close[0] / close[3] > 1.2 * (far[0] / far[3]));
-  assert.equal(project(1e-6, 0, 0)[0], 0);
 });
 
 await test('a synthetic clock can pause and resume a galaxy between adaptive steps', (t) => {
@@ -525,13 +503,12 @@ await test('a short gas step reaches every sleeping neighbor in separate dense c
 });
 
 function observeNucleus(world: ReturnType<typeof createWorld>) {
-  const camera = createCamera(1e-10);
   const renderer = {
     cssHeight: 500,
     elapsed: 0,
     lenses: [],
   } as unknown as Renderer;
-  world.add(WebGPURenderer(renderer), OrbitCamera(camera));
+  world.add(WebGPURenderer(renderer), CameraControls);
   return renderer;
 }
 

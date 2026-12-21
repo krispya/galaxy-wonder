@@ -1,4 +1,4 @@
-import { attachCameraControls } from './controls';
+import { attachCameraControls } from './camera/controls';
 import { mountPanel } from './panel';
 import type { SendInput } from './view';
 

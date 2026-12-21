@@ -12,7 +12,7 @@ import { Pace, Time } from '../../time/traits';
 import { gasFlow } from './gas-flow';
 import type { Renderer } from './renderer';
 import { placeDarkMatter, placeLuminous } from './sprites';
-import { Flash, Marker, OrbitCamera, Playback, Sprite, WebGPURenderer } from './traits';
+import { Flash, Sprite } from './traits';
 
 type Upload = {
   layer: 'gas' | 'stars' | 'darkMatter';
@@ -191,44 +191,4 @@ export function snapshot(
     holes,
     bursts,
   };
-}
-
-export function present(world: World, frame: Snapshot) {
-  const renderer = world.get(WebGPURenderer)!;
-  const { layers } = renderer;
-  layers.gas.count = world.get(Playback)!.receive(frame);
-  layers.stars.count = layers.nebulae.count = frame.stars;
-  if (!frame.stars) renderer.nearbyStars = 0;
-  layers.darkMatter.count = frame.darkMatter;
-  world.set(Time, frame.time);
-  world.set(Measurements, frame.measurements);
-  for (const flash of frame.bursts) world.spawn(Flash(flash));
-
-  // Table order can change when a neighbor merges. Keep each marker with its own hole.
-  const markers = new Map(
-    world
-      .query(BlackHole)
-      .toArray()
-      .map((e) => [e.get(BlackHole)!.id, e])
-  );
-  const firstCompanion = markers.size === 1 && frame.holes.length > 1;
-  const camera = world.get(OrbitCamera);
-  for (const { hole, position } of frame.holes) {
-    const body = markers.get(hole.id);
-    if (body) {
-      const merged = body.get(BlackHole)!.mergedIds.length !== hole.mergedIds.length;
-      if (frame.gasEdited && body.has(Marker)) body.get(Marker)!.lens.time = -1;
-      if (body.has(Marker) && (merged || firstCompanion)) {
-        body.set(Marker, { position: [position.x, position.y, position.z], velocity: [0, 0, 0] });
-      }
-      body.set(BlackHole, hole);
-      body.set(Position, position);
-      markers.delete(hole.id);
-    } else world.spawn(BlackHole(hole), Position(position));
-  }
-  for (const entity of markers.values()) entity.destroy();
-  if (camera && markers.has(camera.focusId)) {
-    const remnant = frame.holes.find(({ hole }) => hole.mergedIds.includes(camera.focusId));
-    camera.controls.focusId = remnant?.hole.id ?? 1;
-  }
 }

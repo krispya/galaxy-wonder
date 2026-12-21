@@ -4,9 +4,10 @@ import { Position } from '../../bodies/traits';
 import { Measurements } from '../../measurements/traits';
 import { Pace, Time } from '../../time/traits';
 import { hydrogenDensity, SOLAR_METALLICITY } from '../../units';
-import { viewPosition } from './camera';
+import { viewPosition } from './camera/projection';
+import { CameraControls, OrbitCamera } from './camera/traits';
 import { formatDistance, formatValue, mass } from './format';
-import { Marker, OrbitCamera, WebGPURenderer } from './traits';
+import { Marker, WebGPURenderer } from './traits';
 
 function rate(perMyr: number, format = formatValue) {
   return `${format(perMyr / 1e6)} M☉/yr`;
@@ -48,7 +49,8 @@ function projectMarkers(world: World) {
 }
 
 export function formatReadout(world: World, height: number, edit = 0) {
-  const { orbit, fov, zoomLevel, focusId } = world.get(OrbitCamera)!;
+  const { orbit, fov, zoomLevel } = world.get(OrbitCamera)!;
+  const { focusId } = world.get(CameraControls)!;
   const data = world.get(Measurements)!;
   const { gasMass, stellarMass, darkMatterMass } = data;
   const gas = mass(gasMass);

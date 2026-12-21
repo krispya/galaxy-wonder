@@ -1,18 +1,15 @@
-import { physics } from '../../schedule';
-import { drawBlackHoles, followBlackHoles } from './black-holes';
-import { drawFlashes, startFlashes } from './flashes';
-import { adaptExposure, interpolateSprites, moveCamera, render, updateFrame } from './systems';
-
-// The worker captures events after every step, including steps between two draws.
-export const simulationSchedule = [...physics, startFlashes];
+import { drawBlackHoles, updateMarkers } from './black-holes';
+import { moveCamera } from './camera/systems';
+import { drawFlashes } from './flashes';
+import { adaptExposure, interpolateSprites, render, updateFrame } from './systems';
 
 // The camera and effects advance every frame, even while physics is busy.
 export const schedule = [
   updateFrame,
-  followBlackHoles,
+  updateMarkers,
+  moveCamera,
   interpolateSprites,
   drawFlashes,
-  moveCamera,
   drawBlackHoles,
   adaptExposure,
   render,

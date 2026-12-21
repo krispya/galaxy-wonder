@@ -3,7 +3,7 @@ import type { Command } from '../../agent/protocol';
 import { blackHoleActions, type SpawnBlackHole } from '../../black-holes/actions';
 import { cosmosActions, type ParticleCounts } from '../../cosmos/actions';
 import { MAX_DARK_MATTER_COUNT, MAX_GAS_COUNT } from '../../halo/config';
-import { observeGalaxy, runSteps } from '../../schedule';
+import { observeGalaxy, physics, runSteps } from '../../schedule';
 import { timeActions } from '../../time/actions';
 import { updateTime } from '../../time/systems';
 import { Pace } from '../../time/traits';
@@ -11,8 +11,8 @@ import { createPool } from '../../workers/pool';
 import { Workers } from '../../workers/traits';
 import { createWorld } from '../../world';
 import { attachSprites, spriteActions } from './actions';
+import { startFlashes } from './flashes';
 import { FLOW_LENGTH } from './gas-flow';
-import { simulationSchedule } from './schedule';
 import { snapshot, type Snapshot } from './snapshot';
 
 export type FrameRequest = {
@@ -34,6 +34,8 @@ export type FrameResponse = {
   data: Float32Array<ArrayBuffer>;
 };
 
+// The worker captures events after every step, including steps between two draws.
+const simulationSchedule = [...physics, startFlashes];
 const world = createWorld();
 if (typeof SharedArrayBuffer !== 'undefined' && typeof Worker !== 'undefined') {
   const count = Math.min(7, Math.max(0, navigator.hardwareConcurrency - 2));

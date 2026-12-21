@@ -1,12 +1,10 @@
 import { f32, required, trait } from 'koota';
-import type { Camera } from './camera';
 import { createLens } from './lens';
 import { createPlayback } from './playback';
 import type { Renderer } from './renderer';
 
 export const WebGPURenderer = trait(required<Renderer>());
 export const Playback = trait(createPlayback);
-export const OrbitCamera = trait(required<Camera>());
 
 // Where a black hole is shown. The simulation moves a black hole to the deepest point of the
 // potential near it each step, a stand in for the dynamical friction that keeps a real one at its

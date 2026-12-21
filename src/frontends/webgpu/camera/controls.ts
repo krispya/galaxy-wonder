@@ -1,6 +1,13 @@
-import type { SendInput } from './view';
+export type CameraInput =
+  | { type: 'turn'; theta: number; phi: number }
+  | { type: 'zoomTo' | 'scrubZoom'; level: number }
+  | { type: 'zoom'; amount: number }
+  | { type: 'zoomDirection'; direction: number }
+  | { type: 'placing'; active: boolean }
+  | { type: 'focus'; id: number }
+  | { type: 'cycleFocus'; direction: -1 | 1 };
 
-export function attachCameraControls(canvas: HTMLCanvasElement, send: SendInput) {
+export function attachCameraControls(canvas: HTMLCanvasElement, send: (input: CameraInput) => void) {
   let zooming = 0;
   function setZoomDirection(direction: number) {
     zooming = direction;

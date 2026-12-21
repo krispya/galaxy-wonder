@@ -1,4 +1,5 @@
-import { type Camera, viewPosition } from './camera';
+import { viewPosition } from './camera/projection';
+import type { Camera } from './camera/rig';
 
 // Display values follow one body for its entire lifetime, including time off camera.
 export function createLens() {

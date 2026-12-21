@@ -4,31 +4,29 @@ import type { ParticleCounts } from '../../cosmos/actions';
 import { timeActions } from '../../time/actions';
 import { Pace } from '../../time/traits';
 import { createWorld } from '../../world';
-import { cameraActions, spriteActions } from './actions';
-import { createCamera, observeCamera, placementOffset } from './camera';
+import { spriteActions } from './actions';
+import { cameraActions } from './camera/actions';
+import type { CameraInput } from './camera/controls';
+import { placementOffset } from './camera/projection';
+import { CameraControls, OrbitCamera } from './camera/traits';
+import { observeCamera } from './camera/viewport';
 import { formatReadout, type Readout } from './readout';
 import { createRenderer } from './renderer';
 import { schedule } from './schedule';
 import type { FrameRequest, FrameResponse } from './simulation-worker';
-import { present } from './snapshot';
-import { OrbitCamera, Playback, WebGPURenderer } from './traits';
+import { present } from './systems';
+import { Playback, WebGPURenderer } from './traits';
 
 type AgentInput = { type: 'agent'; command: Command; port: MessagePort; deadline: number };
 type Input =
   | AgentInput
+  | CameraInput
   | { type: 'agentActive'; active: boolean }
   | { type: 'resize'; width: number; height: number; ratio: number }
   | { type: 'visibility'; hidden: boolean }
-  | { type: 'turn'; theta: number; phi: number }
-  | { type: 'zoomTo' | 'scrubZoom'; level: number }
-  | { type: 'zoom'; amount: number }
-  | { type: 'zoomDirection'; direction: number }
   | { type: 'speed'; speed: number }
   | { type: 'particles'; counts: ParticleCounts; edit: number }
-  | { type: 'placing'; active: boolean }
   | { type: 'spawn'; x: number; y: number; mass: number; infall: boolean }
-  | { type: 'focus'; id: number }
-  | { type: 'cycleFocus'; direction: -1 | 1 }
   | { type: 'darkMatter'; visible: boolean };
 
 export type SendInput = (input: Input) => void;
@@ -41,7 +39,7 @@ export async function startView(
   const renderer = await createRenderer(canvas);
   renderer.layers.darkMatter.visible = false;
   const world = createWorld();
-  world.add(WebGPURenderer(renderer), OrbitCamera(createCamera()), Playback);
+  world.add(WebGPURenderer(renderer), CameraControls, OrbitCamera, Playback);
   const camera = cameraActions(world);
   const simulation = new Worker(new URL('./simulation-worker.ts', import.meta.url), {
     type: 'module',
@@ -73,7 +71,6 @@ export async function startView(
   let height = canvas.height;
   let changed = false;
   let initialized = false;
-  const aspect = () => canvas.width / canvas.height;
 
   function requestSnapshot() {
     if (!data || (hidden && !active)) return;
@@ -88,7 +85,7 @@ export async function startView(
       if (command.action === 'setSpeed') timeActions(world).setSpeed(command.speed);
       if (command.action === 'zoomTo') camera.zoomTo(command.level);
       if (command.action === 'setView') {
-        const error = camera.setView(command, aspect());
+        const error = camera.setView(command);
         if (error) {
           replyTo(sent, { error });
           sent = undefined;
@@ -124,10 +121,8 @@ export async function startView(
       const state = reply.observation;
       if (!state) replyTo(sent, { error: reply.error ?? 'No observation.' });
       else {
-        const orbitCamera = world.get(OrbitCamera)!;
-        if (typeof command === 'object' && command.action === 'focus')
-          orbitCamera.controls.focusId = command.id;
-        const view = observeCamera(orbitCamera, aspect(), renderer.layers.darkMatter.visible);
+        if (typeof command === 'object' && command.action === 'focus') camera.focus(command.id);
+        const view = observeCamera(world);
         const stamp = { elapsed: state.elapsed, revision: state.revision };
         const result =
           command === 'camera'
@@ -236,20 +231,19 @@ export async function startView(
         requestedEdit = input.edit;
         break;
       case 'placing':
-        world.get(OrbitCamera)!.controls.placing = input.active;
+        camera.setPlacing(input.active);
         break;
       case 'spawn': {
-        const camera = world.get(OrbitCamera)!;
         (spawns ??= []).push({
           mass: input.mass,
           infall: input.infall,
-          around: camera.focusId,
-          offset: placementOffset(camera, input.x, input.y),
+          around: world.get(CameraControls)!.focusId,
+          offset: placementOffset(world.get(OrbitCamera)!, input.x, input.y),
         });
         break;
       }
       case 'focus':
-        world.get(OrbitCamera)!.controls.focusId = input.id;
+        camera.focus(input.id);
         changed = true;
         break;
       case 'cycleFocus':
