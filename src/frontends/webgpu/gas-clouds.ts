@@ -196,11 +196,13 @@ export const gasCloudCode = /* wgsl */ `
     let arc = sweep * (bend * sweep + 0.42 * in.cloud.y) + 0.22 * in.cloud.z;
     let gap = dot(in.corner, normal) - arc;
     let blur = 0.16 + 1.8 / pixels;
-    let bank = smoothstep(-blur, blur, gap);
-    let rim = exp2(-abs(gap) / blur);
+    // Feather the diffuse glow across the front and keep the rim brightest at grazing angles.
+    let bank = smoothstep(-1.5 * blur, 1.5 * blur, gap);
+    let grazing = smoothstep(0.45, 0.96, tilt);
+    let rim = mix(0.55, 0.96, grazing) * exp2(-abs(gap) / blur);
     let taper = 1.0 - mix(0.27, 0.54, in.rimStyle.y)
       * smoothstep(0.12, 0.78, sweep * sign(in.cloud.z));
-    let profile = (0.26 + 0.68 * bank + 0.98 * rim) * taper;
+    let profile = (0.36 + 0.55 * bank + rim) * taper;
     return mix(1.0, profile, detail * smoothstep(0.12, 0.55, tilt));
   }
 
