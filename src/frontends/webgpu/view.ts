@@ -126,7 +126,7 @@ export async function startView(
       else {
         const orbitCamera = world.get(OrbitCamera)!;
         if (typeof command === 'object' && command.action === 'focus')
-          orbitCamera.focusId = command.id;
+          orbitCamera.controls.focusId = command.id;
         const view = observeCamera(orbitCamera, aspect(), renderer.layers.darkMatter.visible);
         const stamp = { elapsed: state.elapsed, revision: state.revision };
         const result =
@@ -236,7 +236,7 @@ export async function startView(
         requestedEdit = input.edit;
         break;
       case 'placing':
-        world.get(OrbitCamera)!.placing = input.active;
+        world.get(OrbitCamera)!.controls.placing = input.active;
         break;
       case 'spawn': {
         const camera = world.get(OrbitCamera)!;
@@ -249,7 +249,7 @@ export async function startView(
         break;
       }
       case 'focus':
-        world.get(OrbitCamera)!.focusId = input.id;
+        world.get(OrbitCamera)!.controls.focusId = input.id;
         changed = true;
         break;
       case 'cycleFocus':

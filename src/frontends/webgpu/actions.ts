@@ -26,7 +26,7 @@ export const spriteActions = createActions((world) => ({
 export const cameraActions = createActions((world) => ({
   /** Cycle in label order, including offscreen holes and skipping merged ones. */
   cycleFocus: (direction: -1 | 1) => {
-    const camera = world.get(OrbitCamera)!;
+    const camera = world.get(OrbitCamera)!.controls;
     const ids: number[] = [];
     world.query(R(BlackHole)).each(({ id }) => ids.push(id));
     if (ids.length < 2) return;
@@ -37,28 +37,28 @@ export const cameraActions = createActions((world) => ({
 
   /** Horizontal and vertical orbit angles in radians. */
   turn: (theta: number, phi: number) => {
-    const { spin } = world.get(OrbitCamera)!;
-    spin.theta += theta;
-    spin.phi += phi;
+    const input = world.get(OrbitCamera)!.controls;
+    input.theta += theta;
+    input.phi += phi;
   },
 
   /** A change in the logarithm of the viewing distance. Reversing cancels the previous zoom. */
   zoom: (amount: number) => {
-    const camera = world.get(OrbitCamera)!;
-    camera.zoomTarget = undefined;
-    const { spin } = camera;
-    if (spin.wheel * amount < 0) spin.wheel = 0;
-    spin.wheel += amount;
+    const camera = world.get(OrbitCamera)!.controls;
+    camera.zoom = undefined;
+    if (camera.wheel * amount < 0) camera.wheel = 0;
+    camera.wheel += amount;
   },
 
   setZoomDirection: (direction: number) => {
-    const camera = world.get(OrbitCamera)!;
-    if (direction) camera.zoomTarget = undefined;
+    const camera = world.get(OrbitCamera)!.controls;
+    if (direction) camera.zoom = undefined;
     camera.zooming = direction;
   },
 
-  scrubZoom: (level: number) => aimZoom(world.get(OrbitCamera)!, zoomDistance(level), true),
-  zoomTo: (level: number) => aimZoom(world.get(OrbitCamera)!, zoomDistance(level)),
+  scrubZoom: (level: number) =>
+    aimZoom(world.get(OrbitCamera)!.controls, zoomDistance(level), true),
+  zoomTo: (level: number) => aimZoom(world.get(OrbitCamera)!.controls, zoomDistance(level)),
 
   /** Frame the currently displayed sample once. Only change the view after validating it. */
   setView: (command: Extract<Command, { action: 'setView' }>, aspect: number) => {
@@ -79,9 +79,9 @@ export const cameraActions = createActions((world) => ({
       const distance = distanceForSpan(spanKpc, aspect);
       if (distance === undefined)
         return 'Outside the camera range. Check camera.minSpanKpc and camera.maxSpanKpc.';
-      aimZoom(world.get(OrbitCamera)!, distance);
+      aimZoom(world.get(OrbitCamera)!.controls, distance);
     }
-    if (target) world.get(OrbitCamera)!.focusId = 1;
+    if (target) world.get(OrbitCamera)!.controls.focusId = 1;
     if (target || darkMatterVisible !== undefined)
       spriteActions(world).setDarkMatter(darkMatterVisible ?? target === 'halo');
   },

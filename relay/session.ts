@@ -12,6 +12,7 @@ export class GalaxySession extends DurableObject {
   // to its predecessor. The socket attachment survives hibernation between calls.
   private tail = Promise.resolve();
   private queued = 0;
+  private smoothCamera?: boolean;
   private pending?: { id: string; finish: (result: Outcome) => void };
 
   async fetch() {
@@ -44,6 +45,26 @@ export class GalaxySession extends DurableObject {
       await previous;
       if (socket.readyState !== WebSocket.OPEN) return failure(410, 'Simulation disconnected.');
       if (Date.now() >= deadline) return failure(504, 'Request expired before delivery.');
+      // Tabs can outlive a deployment. Check the renderer itself before sending
+      // a move to a client that might still apply absolute zooms instantly.
+      if (
+        typeof command === 'object' &&
+        (command.action === 'zoomTo' ||
+          command.action === 'focus' ||
+          (command.action === 'setView' && (command.target || command.spanKpc !== undefined)))
+      ) {
+        if (this.smoothCamera === undefined) {
+          const probe = await this.forward(socket, 'camera', deadline);
+          if (probe.status !== 200) return probe;
+          if (Date.now() >= deadline)
+            return failure(504, 'Camera request expired before delivery.');
+        }
+        if (!this.smoothCamera)
+          return failure(
+            409,
+            'This tab has an older camera. Open Galaxy Wonder in a new tab and share its link for smooth moves. The current galaxy is unchanged.'
+          );
+      }
       return await this.forward(socket, command, deadline);
     } finally {
       this.queued--;
@@ -87,8 +108,10 @@ export class GalaxySession extends DurableObject {
       const { id, data, error } = JSON.parse(message);
       if (id !== this.pending.id) return;
       if (typeof error === 'string') this.pending.finish(failure(422, error));
-      else if (data && typeof data === 'object') this.pending.finish({ status: 200, body: data });
-      else this.pending.finish(failure(502, 'Invalid reply.'));
+      else if (data && typeof data === 'object') {
+        if (data.camera) this.smoothCamera = typeof data.camera.transitioning === 'boolean';
+        this.pending.finish({ status: 200, body: data });
+      } else this.pending.finish(failure(502, 'Invalid reply.'));
     } catch {
       this.pending.finish(failure(502, 'Invalid reply.'));
     }

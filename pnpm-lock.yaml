@@ -8,6 +8,9 @@ importers:
 
   .:
     dependencies:
+      '@pmndrs/klipp':
+        specifier: 0.20.1
+        version: 0.20.1
       koota:
         specifier: 0.7.0-canary.6a7de31
         version: 0.7.0-canary.6a7de31
@@ -468,6 +471,26 @@ packages:
 
   '@oxc-project/types@0.161.0':
     resolution: {integrity: sha512-9vJdwWhmlmA/bqykS4fdREI7aDvCjoYucXAB8ARsIZWFLx/1NeNXhTPgQab6ZuDp99exJXBlY1mY/oJf7rXYqg==}
+
+  '@pmndrs/klipp@0.20.1':
+    resolution: {integrity: sha512-Z1g9WKR1wBVctD0HpBaNy9p3xAMuWVnxT6VeWGSUIJ1k7h0uDvpXVMbKPAKAf9LZCoKLxi6wj8zi6sLuc0jQxA==}
+    peerDependencies:
+      '@react-three/fiber': ^9.7.0
+      '@tresjs/core': '>=5.12.0'
+      react: '>=19.2.0'
+      three: '>=0.156.0'
+      vue: '>=3.4.0'
+    peerDependenciesMeta:
+      '@react-three/fiber':
+        optional: true
+      '@tresjs/core':
+        optional: true
+      react:
+        optional: true
+      three:
+        optional: true
+      vue:
+        optional: true
 
   '@poppinss/colors@4.1.6':
     resolution: {integrity: sha512-H9xkIdFswbS8n1d6vmRd8+c10t2Qe+rZITbbDHHkQixH5+2x1FDGmi/0K+WgWiqQFKPSlIYB7jlH6Kpfn6Fleg==}
@@ -1123,6 +1146,9 @@ packages:
     resolution: {integrity: sha512-/IXtbwEk5HTPyEwyKX6hGkYXxM9nbj64B+ilVJnC/R6B0pH5G4V3b0pVbL7DBj4tkhBAppbQUlf6F6Xl9LHu1g==}
     engines: {node: '>= 0.4'}
 
+  math@0.0.0-canary-20261203-14f51529:
+    resolution: {integrity: sha512-+ysu+iNSobIGsXbAnCjUFDchzasNSnpxOC7ZstMj65I4GtX5GzxaYienAyGYHOsmRU7BrFKHmAoGmRrsQZWTFw==}
+
   math@0.0.0-canary-20261216-4fdbb02a:
     resolution: {integrity: sha512-ASlupk9Awx+EirwGhpMDS2501Qou5cZtO8fBPI1M+lXJUho/1H0JLP6vtC/AAN6J2Cxt0E+DpH5K87IO7oWufQ==}
 
@@ -1751,6 +1777,10 @@ snapshots:
 
   '@oxc-project/types@0.161.0': {}
 
+  '@pmndrs/klipp@0.20.1':
+    dependencies:
+      math: 0.0.0-canary-20261203-14f51529
+
   '@poppinss/colors@4.1.6':
     dependencies:
       kleur: 4.1.5
@@ -2290,6 +2320,8 @@ snapshots:
       lightningcss-win32-x64-msvc: 1.33.0
 
   math-intrinsics@1.1.0: {}
+
+  math@0.0.0-canary-20261203-14f51529: {}
 
   math@0.0.0-canary-20261216-4fdbb02a: {}
 

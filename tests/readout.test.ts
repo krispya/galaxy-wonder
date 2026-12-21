@@ -128,15 +128,15 @@ await test('the zoom slider covers the camera range and stops a previous zoom', 
 await test('the ruler stays fixed while its label follows the center plane through zoom', (t) => {
   const world = createWorld();
   t.after(() => world.destroy());
-  const camera = createCamera();
-  world.add(OrbitCamera(camera));
+  world.add(OrbitCamera(createCamera()));
   for (const [kpc, unit] of [
     [34, 'kpc'],
     [0.2, 'pc'],
     [1e-6, 'AU'],
     [1e-10, 'km'],
   ] as const) {
-    camera.orbit[0] = kpc;
+    const camera = createCamera(kpc);
+    world.set(OrbitCamera, camera);
     updateCamera(camera, 0, 16 / 9);
     const { scale } = formatReadout(world, 1080);
     assert.equal(scale.width, 120);
@@ -223,7 +223,7 @@ test('a view command glides focus and zoom together and freezes during placement
   const renderer = { layers: { darkMatter: { visible: false } } } as Renderer;
   world.add(OrbitCamera(camera), WebGPURenderer(renderer));
   const state = () => observeCamera(camera, 1, false);
-  camera.focusId = 2;
+  camera.controls.focusId = 2;
   followTarget(camera, [10, 0, 0], 0);
   const start = state().zoomLevel;
   cameraActions(world).setView({ action: 'setView', target: 'galaxy', spanKpc: 0.001 }, 1);
@@ -239,18 +239,18 @@ test('a view command glides focus and zoom together and freezes during placement
     const zoom = (camera.zoomLevel - start) / (goal.zoomLevel - start);
     assert.ok(Math.abs(pan - zoom) < 1e-6);
     if (i === 14) {
-      camera.placing = true;
+      camera.controls.placing = true;
       const before = camera.orbit[0];
       frame(1);
       assert.equal(camera.orbit[0], before);
       assert.ok(Math.abs(camera.target[0] - 5) < 1e-6);
-      camera.placing = false;
+      camera.controls.placing = false;
     }
   }
   assert.equal(camera.target[0], 0);
   assert.equal(state().distance, goal.distance);
   assert.equal(state().transitioning, false);
-  camera.focusId = 2;
+  camera.controls.focusId = 2;
   assert.equal(state().transitioning, true);
 });
 
@@ -262,7 +262,7 @@ test('view presets use live radii, synchronize visibility and reject unavailable
   world.add(OrbitCamera(camera), WebGPURenderer(renderer));
   const { setView } = cameraActions(world);
   const view = () => observeCamera(camera, 1, formatReadout(world, 800).darkMatterVisible);
-  camera.focusId = 2;
+  camera.controls.focusId = 2;
   const original = view();
   assert.match(setView({ action: 'setView', target: 'halo' }, 1)!, /No measurable/);
   assert.match(setView({ action: 'setView', spanKpc: 1e9, darkMatterVisible: true }, 1)!, /range/);
@@ -282,4 +282,40 @@ test('view presets use live radii, synchronize visibility and reject unavailable
   setView({ action: 'setView', target: 'galaxy', darkMatterVisible: true }, 1);
   assert.equal(view().darkMatterVisible, true);
   assert.ok(Math.abs(view().zoomTarget!.spanKpc - 10) < 1e-8);
+});
+
+test('camera inputs cannot cut the rendered orbit, including on the first frame', (t) => {
+  const world = createWorld();
+  t.after(() => world.destroy());
+  const camera = createCamera();
+  world.add(OrbitCamera(camera));
+  const actions = cameraActions(world);
+  const before = [...camera.orbit];
+  actions.turn(0.5, 0.3);
+  actions.zoomTo(0.077);
+  actions.setView({ action: 'setView', spanKpc: 80 }, 1);
+  const destination = camera.zoomTarget!.distance;
+  assert.deepEqual(camera.orbit, before);
+  updateCamera(camera, 0, 1);
+  assert.deepEqual(camera.orbit, before);
+  updateCamera(camera, 1 / 60, 1);
+  const [distance, theta, phi] = camera.orbit;
+  assert.ok(distance > before[0] && distance < destination);
+  assert.ok(theta > before[1] && theta < before[1] + 0.5);
+  assert.ok(phi > before[2] && phi < before[2] + 0.3);
+  for (let i = 0; i < 65; i++) updateCamera(camera, 1 / 60, 1);
+  assert.equal(camera.orbit[0], destination);
+  assert.equal(camera.zoomTarget, undefined);
+});
+
+test('Klipp keeps orbit direction and projection finite at horizon scales', () => {
+  const camera = createCamera(1e-12, 1.13, 0.82);
+  followTarget(camera, [180, 10, -320], 0);
+  updateCamera(camera, 0, 0.5);
+  const [distance, theta, phi] = camera.orbit;
+  assert.equal(distance, 1e-12);
+  assert.ok(Math.abs(camera.view[2] - Math.sin(phi) * Math.sin(theta)) < 1e-9);
+  assert.ok(Math.abs(camera.view[6] - Math.cos(phi)) < 1e-9);
+  assert.ok(Math.abs(camera.view[10] - Math.sin(phi) * Math.cos(theta)) < 1e-9);
+  assert.ok(camera.projection.every(Number.isFinite));
 });

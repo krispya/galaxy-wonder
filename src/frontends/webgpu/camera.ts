@@ -1,4 +1,5 @@
-import { mat4, spherical, type Vec3, vec3 } from 'math';
+import { BlendCurves, cameraState, hardLookAt, orbitFollow, targetPose } from '@pmndrs/klipp';
+import { mat4, type Vec3, vec3 } from 'math';
 
 // The closest view is inside the shadow of even the first black hole.
 const nearest = 1e-12;
@@ -11,14 +12,24 @@ function advance(elapsed: number, seconds: number) {
   return next >= 1 - 1e-9 ? 1 : next;
 }
 
-// Focus and zoom travel together for one second. Smoothstep on the remaining
-// fraction gives zero velocity at both ends and an exact stop at any scale.
-function remaining(elapsed: number) {
-  const t = Math.max(0, 1 - elapsed);
-  return t * t * (3 - 2 * t);
+const degrees = 180 / Math.PI;
+const body = orbitFollow.createParams({ radius: 1 });
+type ZoomRequest = { distance: number; scrubbing: boolean };
+
+/** Commands write only requests. The Klipp axes and the pose belong to the frame system. */
+function createControls() {
+  return {
+    focusId: 1,
+    placing: false,
+    theta: 0,
+    phi: 0,
+    wheel: 0,
+    zooming: 0,
+    zoom: undefined as ZoomRequest | undefined,
+  };
 }
 
-type ZoomTarget = { from: number; distance: number; elapsed: number; scrubbing: boolean };
+export type CameraControls = ReturnType<typeof createControls>;
 
 function zoomLevel(distance: number) {
   return Math.log(farthest / distance) / Math.log(farthest / nearest);
@@ -51,70 +62,129 @@ export function distanceForSpan(spanKpc: number, aspect: number) {
   return (low + high) / 2;
 }
 
-/**
- * A camera that slowly orbits a target. Dragging the ruler uses a fast damped response.
- * Turns, pinches, wheel and arrow key movements ease out.
- */
-export function createCamera() {
-  const camera = {
-    focusId: 1,
-    placing: false,
-    target: vec3.create(),
-    pan: { id: 0, from: vec3.create(), offset: vec3.create(), elapsed: 1 },
-    // The way from the target to the camera, one unit long
-    back: vec3.create(),
-    // Distance, angle around the y axis from +z, and angle down from +y
-    orbit: spherical.create(),
-    // Turn and zoom still to be applied, eased out over the next frames. Zoom is in e-folds of
-    // the distance
-    spin: { theta: 0, phi: 0, zoom: 0, wheel: 0 },
-    // Which way a held arrow key zooms, in for -1 and out for 1
-    zooming: 0,
-    zoomTarget: undefined as ZoomTarget | undefined,
-    // Equal distances along the slider change the viewing distance by equal factors.
-    get zoomLevel() {
-      return zoomLevel(this.orbit[0]);
+/** Klipp works in a frame centered on the selected nucleus. Keep the origin separate
+ * from the eye, since adding a horizon-scale offset to a galactic position loses precision. */
+export function createCamera(distance = Math.hypot(12, 32), theta = 0, phi = Math.atan2(32, 12)) {
+  const controls = createControls();
+  const rig = orbitFollow.createState();
+  const shot = cameraState.create();
+  const origin = targetPose.create();
+  const { horizontal, vertical, radial } = rig;
+  horizontal.setValue(-theta * degrees);
+  vertical.setValue(90 - phi * degrees);
+  horizontal.damping = vertical.damping = 0.24;
+  Object.assign(horizontal.autoMove, { enabled: true, wait: 0, speed: 0.0314 * degrees, time: 0 });
+  radial.range = [Math.log(nearest), Math.log(farthest)];
+  radial.setValue(Math.log(distance));
+
+  const orbit: [number, number, number] = [distance, theta, phi];
+  let active: ZoomRequest | undefined;
+  let from = radial.value;
+  let elapsed = 0;
+
+  function advanceOrbit(seconds: number) {
+    const previous = radial.value;
+    const goal = controls.zoom;
+    if (active !== goal) {
+      // Start a new shot at the last rendered distance, even halfway through another move.
+      from = radial.value;
+      elapsed = 0;
+      if (!active?.scrubbing || !goal?.scrubbing) radial.setValue(from);
+      active = goal;
+    }
+
+    horizontal.applyDelta(-controls.theta * degrees);
+    vertical.applyDelta(-controls.phi * degrees);
+    controls.theta = controls.phi = 0;
+    if (goal && !goal.scrubbing) {
+      elapsed = advance(elapsed, seconds);
+      // Klipp's orbit radius is logarithmic. Blend in that space across all 15 decades.
+      radial.setValue(from + (Math.log(goal.distance) - from) * BlendCurves.easeInOut(elapsed));
+    } else {
+      radial.damping = goal ? 0.046 : controls.zooming ? 0.22 : 0.1;
+      if (controls.wheel * (radial.rawValue - radial.value) < 0) radial.setValue(radial.value);
+      radial.applyDelta(
+        goal
+          ? Math.log(goal.distance) - radial.rawValue
+          : controls.wheel + 2 * controls.zooming * seconds
+      );
+    }
+    controls.wheel = 0;
+
+    orbitFollow.update(shot, rig, body, origin, seconds, false);
+    // Preserve the exact endpoint rather than round-tripping it through exp(log(d)).
+    if (radial.value !== previous) orbit[0] = Math.exp(radial.value);
+    if (
+      goal &&
+      (goal.scrubbing ? Math.abs(radial.value - radial.rawValue) < 1e-5 : elapsed === 1)
+    ) {
+      radial.setValue(Math.log(goal.distance));
+      orbit[0] = goal.distance;
+      active = controls.zoom = undefined;
+    }
+    orbit[1] = -horizontal.value / degrees;
+    orbit[2] = (90 - vertical.value) / degrees;
+    // Aim from a unit distance so even a sub-AU shot has a well-defined direction.
+    vec3.scale(shot.position, shot.position, 1 / orbit[0]);
+    hardLookAt.update(shot, origin.position);
+  }
+
+  advanceOrbit(0);
+  shot.fov = 2 * Math.atan(halfHeight / magnification(distance)) * degrees;
+  shot.far = 5000;
+  const view = mat4.create();
+  const projection = mat4.create();
+  const target = vec3.create();
+  return {
+    controls,
+    get focusId() {
+      return controls.focusId;
     },
-    view: mat4.create(),
-    projection: mat4.create(),
-    magnification: 1,
+    get zoomTarget() {
+      return controls.zoom;
+    },
+    get zoomLevel() {
+      return zoomLevel(orbit[0]);
+    },
+    get orbit(): readonly [number, number, number] {
+      return orbit;
+    },
+    target,
+    pan: { id: 0, from: vec3.create(), offset: vec3.create(), elapsed: 1 },
+    view,
+    projection,
+    magnification: magnification(distance),
     shimmerLag: 0,
     get fov() {
-      return 2 * Math.atan(halfHeight / this.magnification);
+      return shot.fov / degrees;
+    },
+    update(seconds: number, aspect: number) {
+      const previous = orbit[0] / this.magnification;
+      if (controls.placing) seconds = 0;
+      if (seconds > 0) advanceOrbit(seconds);
+      mat4.fromQuat(view, shot.quaternion);
+      mat4.transpose(view, view);
+      const [x, y, z] = target;
+      for (let row = 0; row < 3; row++) {
+        view[12 + row] = -(view[row] * x + view[4 + row] * y + view[8 + row] * z);
+      }
+      view[14] -= orbit[0];
+      this.magnification = magnification(orbit[0]);
+      const scale = orbit[0] / this.magnification;
+      this.shimmerLag = (this.shimmerLag + Math.log(scale / previous)) * Math.exp(-10 * seconds);
+      shot.fov = 2 * Math.atan(halfHeight / this.magnification) * degrees;
+      shot.near = Math.min(0.0001, 0.01 * orbit[0]);
+      mat4.perspectiveZO(projection, this.fov, aspect, shot.near, shot.far);
     },
   };
-  // Looks across the disk at a low angle. The halo spins about the y axis, so the disk forms flat
-  // across x and z
-  spherical.setFromVec3(camera.orbit, [0, 12, 32]);
-
-  return camera;
 }
 
 export type Camera = ReturnType<typeof createCamera>;
-const up = vec3.fromValues(0, 1, 0);
 
-export function aimZoom(camera: Camera, distance: number, scrubbing = false) {
-  camera.spin.zoom = camera.spin.wheel = camera.zooming = 0;
-  const goal = camera.zoomTarget;
-  if (goal?.distance === distance && goal.scrubbing === scrubbing) return;
-  const from = camera.orbit[0];
-  camera.zoomTarget = from === distance ? undefined : { from, distance, elapsed: 0, scrubbing };
-}
-
-function advanceZoom(camera: Camera, seconds: number) {
-  const goal = camera.zoomTarget;
-  if (!goal || seconds <= 0) return;
-  const { orbit } = camera;
-  // Interpolate log distance so each factor of ten takes the same share of the move.
-  // A continuously moving pointer needs to catch up without restarting the ease-in.
-  goal.elapsed = advance(goal.elapsed, seconds);
-  const start = goal.scrubbing ? orbit[0] : goal.from;
-  const weight = goal.scrubbing ? Math.exp(-36 * seconds) : remaining(goal.elapsed);
-  const gap = Math.log(start / goal.distance) * weight;
-  if (weight === 0 || (goal.scrubbing && Math.abs(gap) < 1e-5)) {
-    orbit[0] = goal.distance;
-    camera.zoomTarget = undefined;
-  } else orbit[0] = goal.distance * Math.exp(gap);
+export function aimZoom(input: CameraControls, distance: number, scrubbing = false) {
+  input.wheel = input.zooming = 0;
+  if (input.zoom?.distance !== distance || input.zoom.scrubbing !== scrubbing)
+    input.zoom = { distance, scrubbing };
 }
 
 export function observeCamera(camera: Camera, aspect: number, darkMatterVisible: boolean) {
@@ -160,8 +230,8 @@ export function followTarget(camera: Camera, position: Vec3, seconds: number) {
     pan.id = focusId;
   }
   if (pan.elapsed < 1) {
-    if (!camera.placing) pan.elapsed = advance(pan.elapsed, seconds);
-    vec3.scale(pan.offset, pan.from, remaining(pan.elapsed));
+    if (!camera.controls.placing) pan.elapsed = advance(pan.elapsed, seconds);
+    vec3.scale(pan.offset, pan.from, BlendCurves.easeInOut(1 - pan.elapsed));
   }
   vec3.add(target, position, pan.offset);
 }
@@ -181,49 +251,7 @@ export function placementOffset(camera: Camera, x: number, y: number) {
   };
 }
 
-/**
- * Applies a share of the pending turn and zoom and the slow circling, then rebuilds the matrices.
- * A held arrow adds two e-folds of distance a second to the pending zoom.
- */
+/** The only path from a requested orbit to a rendered camera. */
 export function updateCamera(camera: Camera, seconds: number, aspect: number) {
-  if (camera.placing) seconds = 0;
-  const share = 1 - 0.95 ** (60 * seconds);
-  const { orbit, spin } = camera;
-  const previous = orbit[0] / camera.magnification;
-  advanceZoom(camera, seconds);
-  spin.zoom += 2 * camera.zooming * seconds;
-  // Apply 95% of a wheel scroll in a quarter second at any frame rate.
-  const wheel = spin.wheel * (1 - Math.exp(-12 * seconds));
-  spin.wheel -= wheel;
-  orbit[0] = Math.min(Math.max(orbit[0] * Math.exp(spin.zoom * share + wheel), nearest), farthest);
-  orbit[1] += spin.theta * share - 0.0314 * seconds;
-  orbit[2] += spin.phi * share;
-  spin.theta -= spin.theta * share;
-  spin.phi -= spin.phi * share;
-  spin.zoom -= spin.zoom * share;
-  spherical.makeSafe(orbit, orbit);
-
-  // Turns from the way the camera looks, then moves the target to the distance in front of it.
-  // Built from a direction rather than from the eye less the target, so the camera can close to a
-  // black hole's size where the two differ by less than their rounding
-  spherical.toVec3(camera.back, [1, orbit[1], orbit[2]]);
-  mat4.lookAt(camera.view, camera.back, [0, 0, 0], up);
-  const [x, y, z] = camera.target;
-  const { view } = camera;
-  for (let row = 0; row < 3; row++) {
-    view[12 + row] = -(view[row] * x + view[4 + row] * y + view[8 + row] * z);
-  }
-  view[14] -= orbit[0];
-  camera.magnification = magnification(orbit[0]);
-  // Ease the glints through the change in log scale without slowing the camera.
-  const distance = orbit[0] / camera.magnification;
-  camera.shimmerLag = (camera.shimmerLag + Math.log(distance / previous)) * Math.exp(-10 * seconds);
-  // Keep passing stars in view inside the last parsec.
-  mat4.perspectiveZO(
-    camera.projection,
-    camera.fov,
-    aspect,
-    Math.min(0.0001, 0.01 * orbit[0]),
-    5000
-  );
+  camera.update(seconds, aspect);
 }

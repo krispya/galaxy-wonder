@@ -229,6 +229,6 @@ export function present(world: World, frame: Snapshot) {
   for (const entity of markers.values()) entity.destroy();
   if (camera && markers.has(camera.focusId)) {
     const remnant = frame.holes.find(({ hole }) => hole.mergedIds.includes(camera.focusId));
-    camera.focusId = remnant?.hole.id ?? 1;
+    camera.controls.focusId = remnant?.hole.id ?? 1;
   }
 }

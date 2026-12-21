@@ -76,9 +76,8 @@ await test('dark matter blends from particles to density as the visible span dou
 });
 
 await test('the approach passes nearby stars and keeps magnifying the distant field', () => {
-  const camera = createCamera();
   function project(distance: number, x: number, z: number) {
-    camera.orbit = [distance, 0, Math.PI / 2];
+    const camera = createCamera(distance, 0, Math.PI / 2);
     updateCamera(camera, 0, 1);
     const point = vec4.create();
     vec4.transformMat4(point, [x, 0, z, 1], camera.view);
@@ -526,8 +525,7 @@ await test('a short gas step reaches every sleeping neighbor in separate dense c
 });
 
 function observeNucleus(world: ReturnType<typeof createWorld>) {
-  const camera = createCamera();
-  camera.orbit[0] = 1e-10;
+  const camera = createCamera(1e-10);
   const renderer = {
     cssHeight: 500,
     elapsed: 0,

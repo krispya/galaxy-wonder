@@ -30,7 +30,7 @@ test(
       await worker.stop();
     });
 
-    async function pair() {
+    async function pair(camera: 'current' | 'legacy' | 'hold' = 'current') {
       const socket = new WebSocket(base.replace('http:', 'ws:') + '/connect', {
         origin: 'http://localhost:5173',
       });
@@ -42,7 +42,12 @@ test(
       socket.on('message', (message) => {
         const { id, command } = JSON.parse(message.toString());
         commands.push(command);
-        if (command === 'camera') return; // hold a request until the tab closes
+        if (command === 'camera') {
+          if (camera === 'hold') return;
+          const view = camera === 'current' ? { transitioning: false } : { zoomLevel: 0.1 };
+          socket.send(JSON.stringify({ id, data: { camera: view } }));
+          return;
+        }
         socket.send(JSON.stringify({ id: 'stale', data: { wrong: true } }));
         socket.send(JSON.stringify({ id, data: { echo: command } }));
       });
@@ -56,7 +61,7 @@ test(
     }
 
     const pause = { action: 'setSpeed', speed: 0 };
-    const main = await pair();
+    const main = await pair('hold');
     const other = await pair();
     assert.notEqual(other.link, main.link);
     const preflight = await fetch(main.link + '/actions', {
@@ -126,7 +131,20 @@ test(
       arguments: { session: other.link, command: frame },
     });
     assert.equal(result.isError, false);
-    assert.deepEqual(other.commands.slice(-2), [halo, frame]);
+    assert.deepEqual(other.commands.slice(-3), ['camera', halo, frame]);
+
+    const legacy = await pair('legacy');
+    const zoom = { action: 'zoomTo', level: 0.1 };
+    assert.equal((await legacy.post(zoom)).status, 409);
+    assert.equal((await legacy.post(halo)).status, 409);
+    const oldFocus = await client.callTool({
+      name: 'change_galaxy',
+      arguments: { session: legacy.link, command: { action: 'focus', id: 1 } },
+    });
+    assert.equal(oldFocus.isError, true);
+    assert.match(JSON.stringify(oldFocus.content), /older camera/);
+    assert.deepEqual(legacy.commands, ['camera']);
+    assert.equal((await fetch(legacy.link)).status, 200);
     assert.equal((await fetch(base + '/science/no-such-model')).status, 404);
     assert.match(
       await (await fetch(base + '/references')).text(),

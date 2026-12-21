@@ -21,6 +21,7 @@
     "test:relay": "pnpm catalog && tsx --test tests/relay.integration.ts"
   },
   "dependencies": {
+    "@pmndrs/klipp": "0.20.1",
     "koota": "0.7.0-canary.6a7de31",
     "math": "0.0.0-canary-20261216-4fdbb02a",
     "uqr": "0.1.3"

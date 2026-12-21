@@ -17,7 +17,7 @@ function focusedHole(world: World) {
     .find((body) => body.get(BlackHole)!.id === camera.focusId);
   if (selected) return selected;
   const fallback = world.queryFirst(Marker, BlackHole);
-  if (fallback) camera.focusId = fallback.get(BlackHole)!.id;
+  if (fallback) camera.controls.focusId = fallback.get(BlackHole)!.id;
   return fallback;
 }
 

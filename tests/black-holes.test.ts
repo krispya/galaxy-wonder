@@ -254,7 +254,7 @@ await test('editing gas while paused changes illumination without feeding the ho
   }
   assert.ok(world.queryFirst(Gas)!.get(Gas)!.incident[3] > 0);
   world.add(OrbitCamera(createCamera()));
-  world.get(OrbitCamera)!.focusId = 2;
+  world.get(OrbitCamera)!.controls.focusId = 2;
   const { text } = formatReadout(world, 720);
   assert.match(text, /gas density +[\d.]+ H\/cm³/);
   assert.match(text, /sample radius +60 pc/);
@@ -480,7 +480,7 @@ await test('paused snapshots keep the chosen lens and markers attached to the sa
     assert.equal(renderer.flashes.count, 0);
     return formatReadout(view, 600);
   }
-  camera.focusId = 3;
+  camera.controls.focusId = 3;
   const data = sync();
   assert.deepEqual(data.ids, [1, 2, 3]);
   assert.match(data.text, /BLACK HOLE #3/);
@@ -497,7 +497,7 @@ await test('paused snapshots keep the chosen lens and markers attached to the sa
     [1, 2, 0.5],
     [3, 5, 0.75],
   ]);
-  camera.focusId = 1;
+  camera.controls.focusId = 1;
   sync();
   assert.equal(renderer.lens.id, 1);
   assert.deepEqual(renderer.lens.radiation, [...a.get(BlackHole)!.radiationPattern]);
@@ -505,7 +505,7 @@ await test('paused snapshots keep the chosen lens and markers attached to the sa
     [1, 2, 0.5],
     [3, 5, 0.75],
   ]);
-  camera.focusId = 3;
+  camera.controls.focusId = 3;
   sync();
   const before = [...camera.target];
   b.destroy();
@@ -573,21 +573,18 @@ await test('switching focus glides from the current view even while paused', (t)
 await test('placing during a pan on a rotated view keeps the orbit at the pressed point', (t) => {
   const world = createWorld();
   t.after(() => world.destroy());
-  const camera = createCamera();
+  const camera = createCamera(0.14, 1.13, 0.82);
   world.add(OrbitCamera(camera), WebGPURenderer({ origin: [0, 0, 0] } as Renderer));
   const actions = blackHoleActions(world);
   actions.spawn({ mass: 1e6, radius: 1 });
   const focus = actions.spawn({ mass: 1e7, radius: 3, infall: true });
   world.set(Pace, { speed: 0, seconds: 0.1 });
   followBlackHoles(world);
-  camera.focusId = focus.get(BlackHole)!.id;
-  camera.orbit[0] = 0.14;
-  camera.orbit[1] = 1.13;
-  camera.orbit[2] = 0.82;
+  camera.controls.focusId = focus.get(BlackHole)!.id;
   followBlackHoles(world);
   updateCamera(camera, 0, 0.55);
 
-  camera.placing = true;
+  camera.controls.placing = true;
   const offset = placementOffset(camera, 0.74, 0.32);
   const companion = actions.spawn({ mass: 6e7, offset, around: camera.focusId });
   const v = companion.get(Velocity)!;
