@@ -22,6 +22,25 @@ import { Active, Clock, Pace, Time } from '../src/time/traits';
 import { energyOf, IONIZED_WEIGHT, NEUTRAL_WEIGHT } from '../src/units';
 import { createWorld } from '../src/world';
 
+test('a running galaxy needs no later JavaScript downloads to launch an agent', async () => {
+  // Pages replaces hashed assets on each deployment. A first click hours after
+  // startup must still work even if all of those files have disappeared.
+  const { build } = await import('vite');
+  const bundles = await build({
+    configFile: false,
+    logLevel: 'silent',
+    build: {
+      lib: { entry: 'src/frontends/webgpu/agent.ts', formats: ['es'] },
+      write: false,
+      minify: false,
+    },
+  });
+  assert.ok(Array.isArray(bundles));
+  const entry = bundles[0].output.find((file) => file.type === 'chunk' && file.isEntry);
+  assert.ok(entry?.type === 'chunk');
+  assert.deepEqual(entry.dynamicImports, []);
+});
+
 test('every assistant and phone prompt uses the deployed session by default', () => {
   const relay = 'https://galaxy-wonder-relay-test.galaxy-wonder.workers.dev';
   assert.equal(relayOrigin(), relay);

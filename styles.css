@@ -658,6 +658,32 @@ body {
   column-gap: 1ch;
 }
 
+.agent-sharing:not([hidden]) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-top: 1px solid rgb(255 255 255 / 28%);
+  margin-top: 12px;
+}
+
+.agent-sharing span::before {
+  content: '';
+  display: inline-block;
+  width: 0.55em;
+  height: 0.55em;
+  margin-right: 1ch;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.agent-feedback:not(:empty) {
+  margin-bottom: 0.5em;
+}
+
+.agent-sharing[hidden] + .agent-feedback:not(:empty) {
+  margin-top: 1em;
+}
+
 .menu .agent-disconnect {
   min-height: 36px;
   text-decoration: underline;

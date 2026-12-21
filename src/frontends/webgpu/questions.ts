@@ -1,10 +1,14 @@
+import { renderSVG } from 'uqr';
 import { isLoopback } from '../../agent/relay';
+import { openHandoff } from './handoff';
 import type { Readout } from './readout';
 
 const destinations = {
   chatgpt: 'https://chatgpt.com/?prompt=',
   claude: 'https://claude.ai/new?q=',
 };
+
+export const chatNames = { chatgpt: 'ChatGPT', claude: 'Claude', gemini: 'Gemini' };
 
 export type LiveSession = { signal: AbortSignal; link?: string };
 
@@ -109,19 +113,15 @@ export function mountQuestions(
   for (const button of section.querySelectorAll<HTMLButtonElement>('[data-chat]')) {
     button.addEventListener('click', async () => {
       if (!latest) return;
-      const name = button.dataset.chat as keyof typeof destinations | 'gemini';
+      const name = button.dataset.chat as keyof typeof chatNames;
+      const label = chatNames[name];
       const session = start();
       const question = session.then((live) => live && connectionPrompt(live.link));
       const copied = name === 'gemini' ? copyText(question) : true;
 
       // Reserve the tab while the user gesture is active. Navigate only after
       // the simulator has a working link to include in the prompt.
-      const tab = window.open('about:blank', '_blank');
-      if (tab) {
-        tab.opener = null;
-        tab.document.title = 'Galaxy Wonder';
-        tab.document.body.textContent = 'Connecting to your galaxy…';
-      }
+      const tab = openHandoff(label, latest.sample.elapsed);
       const [prompt, success, live] = await Promise.all([question, copied, session]);
       if (!prompt || !live || live.signal.aborted) {
         tab?.close();
@@ -129,11 +129,15 @@ export function mountQuestions(
       }
       const url = name === 'gemini' ? 'https://gemini.google.com/app' : chatLink(name, prompt);
       if (tab && success) {
-        if (!tab.closed) tab.location.replace(url);
+        if (tab.closed) return;
+        tab.location.replace(url);
+        feedback.textContent =
+          name === 'gemini' ? 'Paste the copied prompt in Gemini.' : `Send the prompt in ${label}.`;
       } else {
         tab?.close();
+        if (success) feedback.textContent = 'Your prompt is ready.';
         open.href = url;
-        open.textContent = 'Open ' + button.firstChild!.textContent;
+        open.textContent = `Open ${label} ↗`;
         open.hidden = false;
       }
     });
@@ -141,13 +145,10 @@ export function mountQuestions(
 
   // Freeze the measurements while the phone camera focuses on the code.
   let question = '';
-  async function showCode() {
-    if (!question) return;
+  function showCode() {
+    if (!question || !dialog.open) return;
     code.hidden = true;
-    hint.textContent = 'Preparing code…';
     try {
-      const { renderSVG } = await import('uqr');
-      if (!question || !dialog.open) return;
       const url = chatLink(provider.value as keyof typeof destinations, question).replaceAll(
         '%20',
         '+'
@@ -174,7 +175,7 @@ export function mountQuestions(
     const live = await start();
     if (!live || !dialog.open) return;
     question = phoneQuestion(sample, live.link);
-    void showCode();
+    showCode();
   });
   provider.addEventListener('change', showCode);
   dialog.addEventListener('keydown', (event) => event.stopPropagation());

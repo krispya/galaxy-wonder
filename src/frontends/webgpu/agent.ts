@@ -1,6 +1,14 @@
-import type { Command, MetricsQuery, Result } from '../../agent/protocol';
+// A galaxy can stay open across deployments. Load the protocol with the app while its
+// version is still available, but only start sharing when the user asks.
+import {
+  capabilities,
+  command,
+  type Command,
+  type MetricsQuery,
+  type Result,
+} from '../../agent/protocol';
 import { relayOrigin } from '../../agent/relay';
-import { mountQuestions, type LiveSession } from './questions';
+import { chatNames, mountQuestions, type LiveSession } from './questions';
 import type { SendInput } from './view';
 
 declare global {
@@ -40,9 +48,9 @@ export function mountAgent(panel: HTMLElement, send: SendInput) {
     <p class="agent-loading" role="status">Reading your galaxy…</p>
     <div class="agent-ask" hidden>
       <div class="agent-links">
-        <button data-chat="chatgpt">ChatGPT ↗</button>
-        <button data-chat="claude">Claude ↗</button>
-        <button data-chat="gemini" aria-label="Copy prompt and open Google Gemini">Gemini ↗<small>Paste to ask</small></button>
+        <button data-chat="chatgpt">${chatNames.chatgpt} ↗</button>
+        <button data-chat="claude">${chatNames.claude} ↗</button>
+        <button data-chat="gemini" aria-label="Copy prompt and open Google Gemini">${chatNames.gemini} ↗<small>Paste to ask</small></button>
         <button class="agent-question" aria-live="polite">Copy prompt</button>
       </div>
       <button class="agent-phone" aria-haspopup="dialog">
@@ -65,17 +73,22 @@ export function mountAgent(panel: HTMLElement, send: SendInput) {
         <form method="dialog"><button>Done</button></form>
       </dialog>
     </div>
-    <div class="agent-science">
-      <a href="${import.meta.env.BASE_URL}agent/science.json" target="_blank" rel="noopener">Science ↗</a>
-      <a href="${import.meta.env.BASE_URL}agent/references.json" target="_blank" rel="noopener">References ↗</a>
-      <button class="agent-disconnect" hidden>Stop sharing</button>
+    <div class="agent-sharing" hidden>
+      <span role="status"></span>
+      <button class="agent-disconnect">Stop sharing</button>
     </div>
     <div class="agent-feedback" role="status"></div>
     <a class="agent-open" target="_blank" rel="noopener noreferrer" hidden></a>
     <textarea readonly aria-label="Prompt" hidden></textarea>
+    <div class="agent-science">
+      <a href="${import.meta.env.BASE_URL}agent/science.json" target="_blank" rel="noopener">Science ↗</a>
+      <a href="${import.meta.env.BASE_URL}agent/references.json" target="_blank" rel="noopener">References ↗</a>
+    </div>
   `;
   const tab = panel.querySelector<HTMLElement>('#agent-tab')!;
   const summary = panel.querySelector<HTMLElement>('.summary')!;
+  const sharing = section.querySelector<HTMLElement>('.agent-sharing')!;
+  const status = sharing.querySelector('span')!;
   const stop = section.querySelector<HTMLButtonElement>('.agent-disconnect')!;
   type Pending = PromiseWithResolvers<LiveSession | undefined> & { controller: AbortController };
   let current: Pending | undefined;
@@ -89,7 +102,7 @@ export function mountAgent(panel: HTMLElement, send: SendInput) {
     send({ type: 'agentActive', active: false });
     tab.classList.remove('connected');
     summary.setAttribute('aria-label', 'Simulation menu');
-    stop.hidden = true;
+    sharing.hidden = true;
     questions.reset(message);
   }
   stop.addEventListener('click', () => {
@@ -100,30 +113,30 @@ export function mountAgent(panel: HTMLElement, send: SendInput) {
 
   // Share the same handshake and request queue across consecutive launches.
   function connect() {
-    if (!current) {
-      const session = {
-        ...Promise.withResolvers<LiveSession | undefined>(),
-        controller: new AbortController(),
-      };
-      current = session;
-      stop.hidden = false;
-      stop.textContent = 'Cancel';
-      start(session).catch(() => {
-        if (session === current) disconnect('Could not start live access. Try again.');
-      });
+    if (current) return current.promise;
+    const session = {
+      ...Promise.withResolvers<LiveSession | undefined>(),
+      controller: new AbortController(),
+    };
+    current = session;
+    sharing.hidden = false;
+    status.textContent = 'Connecting…';
+    stop.textContent = 'Cancel';
+    try {
+      start(session);
+    } catch {
+      disconnect('Could not start live access. Try again.');
     }
-    return current.promise;
+    return session.promise;
   }
 
-  async function start(session: Pending) {
+  function start(session: Pending) {
     const { signal } = session.controller;
     let timer = window.setTimeout(
       () => disconnect('Connection timed out. Please try again.'),
       12000
     );
     signal.addEventListener('abort', () => clearTimeout(timer));
-    const { command, capabilities } = await import('../../agent/protocol');
-    if (signal.aborted) return;
     let expires = Date.now() + 3600_000;
     async function run(value: unknown, deadline = Date.now() + 11000) {
       if (signal.aborted || Date.now() >= Math.min(expires, deadline))
@@ -155,6 +168,7 @@ export function mountAgent(panel: HTMLElement, send: SendInput) {
       send({ type: 'agentActive', active: true });
       summary.setAttribute('aria-label', 'Simulation menu, live access enabled');
       tab.classList.add('connected');
+      status.textContent = 'Live access on';
       stop.textContent = 'Stop sharing';
       session.resolve({ link, signal });
     }

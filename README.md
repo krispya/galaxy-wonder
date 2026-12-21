@@ -6,7 +6,7 @@ A galaxy formation simulation using [Koota](https://github.com/pmndrs/koota).
 
 ## Connect an agent
 
-Open **Agent** (shortcut **3**) and click **ChatGPT**. Send the prepared prompt. It asks ChatGPT to read the live session and its linked skill, then report the elapsed time and gas mass. While sharing is on, choose **Stop sharing** beside **References** to end access for all agents.
+Open **Agent** (shortcut **3**) and click **ChatGPT**. Send the prepared prompt. It asks ChatGPT to read the live session and its linked skill, then report the elapsed time and gas mass. Choose **Stop sharing** beside **Live access on** to end access for all agents.
 
 **Claude** opens the same prompt. **Gemini** copies it for you to paste. Use **Copy prompt** for another agent or if signing in clears the prompt. **Ask on your phone** creates a QR code for ChatGPT or Claude. **Science** and **References** open model notes and links to the cited papers without starting a session.
 
