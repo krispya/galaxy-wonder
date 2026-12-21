@@ -49,6 +49,7 @@ export class GalaxySession extends DurableObject {
       // a move to a client that might still apply absolute zooms instantly.
       if (
         typeof command === 'object' &&
+        'action' in command &&
         (command.action === 'zoomTo' ||
           command.action === 'focus' ||
           (command.action === 'setView' && (command.target || command.spanKpc !== undefined)))

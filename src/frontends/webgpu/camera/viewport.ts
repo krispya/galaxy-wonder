@@ -1,11 +1,28 @@
-import type { World } from 'koota';
-import { WebGPURenderer } from '../traits';
-import { farthest, nearest, spanAt, zoomLevel } from './projection';
+import { R, type World } from 'koota';
+import { Flash, WebGPURenderer } from '../traits';
+import { farthest, nearest, spanAt, viewPosition, zoomLevel } from './projection';
 import { CameraControls, OrbitCamera } from './traits';
 
 export function aspectRatio(world: World) {
   const { canvas } = world.get(WebGPURenderer)!;
   return canvas.width / canvas.height;
+}
+
+function observeFlashes(world: World) {
+  const camera = world.get(OrbitCamera)!;
+  const { projection } = camera;
+  const counts = { supernovaBursts: 0, blackHoleOutbursts: 0 };
+  // Count active flash centers in the frame before dust, lensing and overlapping light.
+  world.query(R(Flash)).each(({ source, position }) => {
+    const [x, y, z] = viewPosition(camera, position.$0, position.$1, position.$2);
+    const depth = projection[10] * z + projection[14];
+    const inFrame =
+      depth >= 0 && depth <= -z && Math.abs(projection[0] * x) <= -z && Math.abs(projection[5] * y) <= -z;
+    if (!inFrame) return;
+    if (source === 'supernova') counts.supernovaBursts++;
+    else counts.blackHoleOutbursts++;
+  });
+  return counts;
 }
 
 export function observeCamera(world: World, hidden = false) {
@@ -31,6 +48,7 @@ export function observeCamera(world: World, hidden = false) {
     zoomTarget,
     transitioning,
     tabVisible: !hidden,
+    flashes: hidden ? null : observeFlashes(world),
     // The relay can still answer while the render loop is suspended.
     transitionNote: !transitioning
       ? undefined

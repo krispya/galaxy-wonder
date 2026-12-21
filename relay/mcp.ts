@@ -3,7 +3,7 @@ import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/
 import { CfWorkerJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/cfworker';
 import { z } from 'zod';
 import { haloCommand, viewGuide } from '../src/agent/guide';
-import { action, capabilities, query, type Command } from '../src/agent/protocol';
+import { action, capabilities, metrics, query, type Command } from '../src/agent/protocol';
 import { science } from '../src/agent/science';
 import references from '../public/agent/references.json';
 import skill from '../public/skills/galaxy-wonder/SKILL.md';
@@ -42,12 +42,25 @@ export async function mcp(request: Request, invoke: Invoke) {
     'observe_galaxy',
     {
       description:
-        'Read a shared tab. State includes stellar, gas and dark matter radii enclosing 90% of their mass. camera.darkMatterVisible and camera.spanKpc update immediately. camera.rendered follows during animation. Time in Myr, distances in kpc, masses in solar masses and mass rates per Myr.',
+        'Read a shared tab. State includes radii enclosing 90% of stellar, gas and dark matter mass, supernova counts, stellar gas and metal return, and the recent gas metallicity trend. camera.flashes identifies active burst types in the view. camera.darkMatterVisible and camera.spanKpc update immediately. camera.rendered follows during animation. Time in Myr, distances in kpc, masses in solar masses and mass rates per Myr.',
       inputSchema: { session, query },
       annotations: read,
     },
     async (args) => {
       const { body, status } = await invoke(args.session, args.query);
+      return result(body, status !== 200);
+    }
+  );
+  server.registerTool(
+    'poll_galaxy',
+    {
+      description:
+        'Read selected measurements in one request. Omit after for the latest sample, use 0 for retained history, or pass the previous cursor for new samples only. Results include units and simulated times in Myr. A truncated result has a gap before its first row.',
+      inputSchema: { session, fields: metrics.shape.fields, after: metrics.shape.after },
+      annotations: read,
+    },
+    async ({ session, fields, after }) => {
+      const { body, status } = await invoke(session, { query: 'metrics', fields, after });
       return result(body, status !== 200);
     }
   );

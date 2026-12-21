@@ -6,6 +6,7 @@ Loopback links work only on the simulator computer. Without a relay, use window.
 Use the same link as the session argument of observe_galaxy or change_galaxy. Shared requests run in arrival order.
 For requested visual changes, use the session's viewGuide. To show dark matter, POST {"action":"setView","target":"halo"} once to session.actions as application/json. The preset enables and frames the halo. Camera settings update immediately. camera.rendered follows during animation. If camera.tabVisible is false, stop polling and tell the user to switch back to the same tab. Another zoom replaces the destination.
 State includes stellarRadius90, gasRadius90 and darkMatterRadius90 in measurements, all in kpc.
+For selected data, use poll_galaxy or GET session.metrics with a comma-separated fields parameter. See metrics.fields in capabilities. Omit after for the latest reading, use after=0 for retained history and pass the previous cursor as after for new samples.
 The public resources below need no session. Distinguish simulated measurements, model assumptions and cited research.
 
 - [Galaxy Wonder skill and view examples](./skills/galaxy-wonder/SKILL.md)

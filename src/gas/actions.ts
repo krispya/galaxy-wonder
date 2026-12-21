@@ -197,7 +197,12 @@ export const gasActions = createActions((world) => {
      * each particle that gained any is written once after the visit.
      */
     absorb(visit: (give: Give) => void) {
-      withTree(gasTree(world), (view) => {
+      const tree = gasTree(world);
+      if (tree.state.nodeCount === 0) {
+        visit(() => false);
+        return;
+      }
+      withTree(tree, (view) => {
         let search: Search | undefined;
 
         visit(({ x, y, z }, velocity, mass, metals) => {

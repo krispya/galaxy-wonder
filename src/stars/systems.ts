@@ -1,4 +1,4 @@
-import { type Entity, Global, R, type ReadonlyCursor, Self, type World } from 'koota';
+import { type Entity, R, type ReadonlyCursor, Self, type World } from 'koota';
 import { Mass, Position, Velocity } from '../bodies/traits';
 import { equationOfState } from '../cooling/rates';
 import { gasActions } from '../gas/actions';
@@ -6,8 +6,9 @@ import { Gas } from '../gas/traits';
 import { TICK } from '../time/steps';
 import { Active, Clock, Time } from '../time/traits';
 import { ADIABATIC_INDEX, G, hydrogenDensity, pressureOf } from '../units';
-import { starActions } from './actions';
+import { CORE_COLLAPSE_PER_SOLAR_MASS, starActions } from './actions';
 import { ejecta } from './enrichment';
+import { StellarFeedback } from './feedback';
 import { Star, Supernovae } from './traits';
 
 /**
@@ -71,11 +72,22 @@ const DELAY = 30;
 export function ageStars(world: World) {
   const supernovae = world.get(Supernovae)!;
   supernovae.length = 0;
-  world.query(Star, R(Position, Global(Time))).each((star, { x, y, z }, { delta }) => {
-    const before = star.age;
-    star.age += delta;
-    if (before < DELAY && star.age >= DELAY) supernovae.push({ x, y, z, mass: star.birthMass });
-  });
+  const { delta } = world.get(Time)!;
+  if (delta === 0) return;
+  const { totals } = world.get(StellarFeedback)!;
+  for (const [{ age, birthMass }, position, { count }] of world.query(Star, R(Position)).tables()) {
+    for (let i = 0; i < count; i++) {
+      const before = age[i];
+      const after = before + delta;
+      age[i] = after;
+      if (before < DELAY && after >= DELAY) {
+        const mass = birthMass[i];
+        supernovae.push({ x: position.x[i], y: position.y[i], z: position.z[i], mass });
+        totals.coreCollapseBursts++;
+        totals.coreCollapseSupernovae += mass * CORE_COLLAPSE_PER_SOLAR_MASS;
+      }
+    }
+  }
 }
 
 /** Heat the gas that remains after star formation. */
@@ -90,13 +102,23 @@ export function explodeSupernovae(world: World) {
  * star formation, and its metals let the gas cool faster and form stars at lower density.
  */
 export function enrichGas(world: World) {
+  const { totals } = world.get(StellarFeedback)!;
   gasActions(world).absorb((give) => {
     world
       .query(Active, R(Star, Clock, Position, Velocity), Mass)
       .each((star, { start, end }, position, velocity, mass) => {
-        const { ejected, metals } = ejecta(star, (end - start) * TICK);
+        const { ejected, metals, newMetals, typeIaSupernovae, typeIaEjecta } = ejecta(
+          star,
+          (end - start) * TICK
+        );
+        totals.typeIaSupernovae += typeIaSupernovae;
         // A star keeps what no gas was near enough to receive
-        if (ejected > 0 && give(position, velocity, ejected, metals)) mass.value -= ejected;
+        if (!(ejected > 0) || !give(position, velocity, ejected, metals)) return;
+        mass.value -= ejected;
+        totals.gasReturned += ejected;
+        totals.metalsReturned += metals;
+        totals.newMetalsReturned += newMetals;
+        totals.typeIaEjecta += typeIaEjecta;
       });
   });
 }

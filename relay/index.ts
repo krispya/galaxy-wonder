@@ -1,4 +1,4 @@
-import { action, capabilities, query, type Command } from '../src/agent/protocol';
+import { action, capabilities, metrics, query, type Command } from '../src/agent/protocol';
 import { science } from '../src/agent/science';
 import references from '../public/agent/references.json';
 import skill from '../public/skills/galaxy-wonder/SKILL.md';
@@ -117,6 +117,23 @@ export default {
       const parsed = await readAction(request);
       if (parsed instanceof Response) return parsed;
       command = parsed;
+    } else if (route === 'metrics') {
+      if (request.method !== 'GET') return error(405, 'Use GET.');
+      const params = url.searchParams;
+      const after = params.get('after');
+      if (params.getAll('after').length > 1 || (after !== null && !/^\d+$/.test(after)))
+        return error(400, 'Use one nonnegative integer for after.');
+      const parsed = metrics.safeParse({
+        query: 'metrics',
+        fields: params.get('fields')?.split(','),
+        after: after === null ? undefined : Number(after),
+      });
+      if (!parsed.success || params.getAll('fields').length !== 1)
+        return error(
+          400,
+          'Use comma-separated metric fields and an optional integer after. See /capabilities.'
+        );
+      command = parsed.data;
     } else {
       if (request.method !== 'GET') return error(405, 'Use GET.');
       const parsed = query.safeParse(route || 'state');
@@ -131,6 +148,7 @@ export default {
         session: {
           access: 'read and modify',
           state: base + '/state',
+          metrics: base + '/metrics',
           camera: base + '/camera',
           actions: base + '/actions',
           skill: url.origin + '/SKILL.md',

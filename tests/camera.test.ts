@@ -1,16 +1,18 @@
 import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
 import { vec4 } from 'math';
-import { BlackHole } from '../src/black-holes/traits';
+import { BlackHole, Outbursts } from '../src/black-holes/traits';
 import { cameraActions } from '../src/frontends/webgpu/camera/actions';
 import { createCamera } from '../src/frontends/webgpu/camera/rig';
 import { moveCamera } from '../src/frontends/webgpu/camera/systems';
 import { CameraControls, OrbitCamera } from '../src/frontends/webgpu/camera/traits';
 import { observeCamera } from '../src/frontends/webgpu/camera/viewport';
+import { startFlashes } from '../src/frontends/webgpu/flashes';
 import { formatReadout } from '../src/frontends/webgpu/readout';
 import type { Renderer } from '../src/frontends/webgpu/renderer';
 import { Marker, WebGPURenderer } from '../src/frontends/webgpu/traits';
 import { Measurements } from '../src/measurements/traits';
+import { Supernovae } from '../src/stars/traits';
 import { Pace } from '../src/time/traits';
 import { createWorld } from '../src/world';
 
@@ -37,6 +39,21 @@ function setup(t: TestContext, initial?: ReturnType<typeof createCamera>) {
     state: () => observeCamera(world),
   };
 }
+
+test('camera observations distinguish active flash sources in the frame', (t) => {
+  const { world, frame, state } = setup(t, createCamera(2, 0, Math.PI / 2));
+  frame(0);
+  world.get(Supernovae)!.push(
+    { x: 0, y: 0, z: 0, mass: 1000 },
+    { x: 2, y: 0, z: 0, mass: 1000 },
+    { x: 0, y: 0, z: 4, mass: 1000 }
+  );
+  world.get(Outbursts)!.push({ x: 0, y: 0, z: 0 });
+  startFlashes(world);
+
+  assert.deepEqual(state().flashes, { supernovaBursts: 1, blackHoleOutbursts: 1 });
+  assert.equal(observeCamera(world, true).flashes, null);
+});
 
 test('each rendering world owns its camera inputs and Klipp motion', (t) => {
   const a = setup(t);

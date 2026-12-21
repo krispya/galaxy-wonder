@@ -20,6 +20,7 @@ export const Marker = trait({
 // A burst of light that changes size and fades where something happened. It changes from one
 // size to another, in the page's pixels, over its life in seconds
 export const Flash = trait({
+  source: 'supernova' as 'supernova' | 'black-hole',
   position: [0, 0, 0],
   color: [0, 0, 0],
   age: 0,

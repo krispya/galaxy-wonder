@@ -32,6 +32,29 @@ for (const entry of science) {
     if (!citations.has(url)) throw new Error('Unlinked reference in ' + entry.topic + ' ' + url);
 }
 const references = Array.from(citations, ([url, sources]) => ({ url, sources }));
+const metricParameters = [
+  {
+    name: 'fields',
+    in: 'query',
+    required: true,
+    style: 'form',
+    explode: false,
+    description: 'Comma-separated metric names.',
+    schema: {
+      type: 'array',
+      minItems: 1,
+      maxItems: capabilities.metrics.maxFields,
+      uniqueItems: true,
+      items: { type: 'string', enum: Object.keys(capabilities.metrics.fields) },
+    },
+  },
+  {
+    name: 'after',
+    in: 'query',
+    description: capabilities.metrics.polling,
+    schema: { type: 'integer', minimum: 0 },
+  },
+];
 const paths = Object.fromEntries(
   [
     'session',
@@ -59,6 +82,7 @@ const paths = Object.fromEntries(
                 description: 'ID at the end of the shared galaxy link',
                 schema: { type: 'string', pattern: '^[a-f0-9]{16}$' },
               },
+              ...(name === 'metrics' ? metricParameters : []),
             ],
           }),
           ...(name === 'science/{topic}' && {

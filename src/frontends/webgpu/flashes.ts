@@ -6,18 +6,18 @@ import { addFlash } from './renderer';
 import { Flash, WebGPURenderer } from './traits';
 
 /**
- * Starts a flash for each supernova and black hole outburst of the step the simulation just took.
- * A supernova is a point of light that flares and fades, far smaller than the galaxy, drawn with
- * the spikes a telescope gives a bright point so it catches the eye. What it leaves is the hot gas
- * around it, which the gas colors show. A black hole heating its surroundings flares brighter and
- * longer, a point too at this scale.
+ * Starts one flash for each stellar population's core-collapse burst and each black hole outburst
+ * in the step. The flashes are spiked points of light. The surrounding hot gas can remain after
+ * a flash fades. A black hole heating its surroundings flares brighter and longer.
  */
 export function startFlashes(world: World) {
   for (const { x, y, z } of world.get(Supernovae)!) {
     world.spawn(Flash({ position: [x, y, z], color: [3, 3.6, 4], life: 1.2, from: 40, to: 12 }));
   }
   for (const { x, y, z } of world.get(Outbursts)!) {
-    world.spawn(Flash({ position: [x, y, z], color: [5, 3.6, 2], life: 2, from: 90, to: 24 }));
+    world.spawn(
+      Flash({ source: 'black-hole', position: [x, y, z], color: [5, 3.6, 2], life: 2, from: 90, to: 24 })
+    );
   }
 }
 

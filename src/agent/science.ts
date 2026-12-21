@@ -62,6 +62,23 @@ export const science = [
     ],
   },
   {
+    topic: 'stellar-feedback',
+    title: 'Supernovae, gas return and metal enrichment',
+    model:
+      'Each stellar population has a core-collapse heating burst at age 30 Myr. Its birth mass estimates the number of individual explosions. Stars also return gas and metals continuously, including ejecta from an age-dependent Type Ia rate.',
+    interpretation:
+      'A blue-white spiked flash marks a core-collapse burst. A brighter, longer warm-colored flash marks a black hole outburst. Compare stellarFeedback.recent with sinceStart to put the recent rate in context. Type Ia ejecta are counted as newly made metals and contribute directly to enrichment. The measured gas metallicity trend also responds to changes in the gas inventory.',
+    limitation:
+      'Continuous return combines winds, planetary nebulae and supernovae in one stellar mass-loss prescription, with Type Ia ejecta accounted for separately. Core-collapse ejecta share that combined return. Type Ia counts are model expectations.',
+    implementation: 'src/stars/systems.ts and src/stars/enrichment.ts',
+    references: [
+      'https://arxiv.org/abs/1203.5667',
+      'https://doi.org/10.1088/0004-637X/734/1/48',
+      'https://arxiv.org/abs/1407.7040',
+      'https://arxiv.org/abs/1111.4492',
+    ],
+  },
+  {
     topic: 'initial-conditions',
     title: 'An isolated halo',
     model:

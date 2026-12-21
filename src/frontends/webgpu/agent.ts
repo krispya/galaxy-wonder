@@ -1,4 +1,4 @@
-import type { Command, Result } from '../../agent/protocol';
+import type { Command, MetricsQuery, Result } from '../../agent/protocol';
 import { relayOrigin } from '../../agent/relay';
 import { mountQuestions, type LiveSession } from './questions';
 import type { SendInput } from './view';
@@ -6,8 +6,10 @@ import type { SendInput } from './view';
 declare global {
   interface Window {
     galaxy?: {
-      query: (name: Extract<Command, string>) => Promise<object>;
-      execute: (action: Exclude<Command, string>) => Promise<object>;
+      query: (
+        ...args: [Extract<Command, string>] | ['metrics', Omit<MetricsQuery, 'query'>]
+      ) => Promise<object>;
+      execute: (action: Extract<Command, { action: string }>) => Promise<object>;
       capabilities: object;
     };
   }
@@ -142,7 +144,10 @@ export function mountAgent(panel: HTMLElement, send: SendInput) {
       timer = window.setTimeout(() => disconnect('Session expired.'), expires - Date.now());
       if (!link) {
         window.galaxy = {
-          query: (query) => run(query),
+          query: async (...[query, options]) => {
+            if (typeof query !== 'string') throw new Error('Expected a query name.');
+            return run(query === 'metrics' ? { ...options, query } : query);
+          },
           execute: (action) => run(action),
           capabilities,
         };

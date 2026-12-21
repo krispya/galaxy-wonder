@@ -1013,7 +1013,7 @@ await test('a frame keeps its sprite data and sends each flash once', (t) => {
   t.after(() => world.destroy());
   const star = world.spawn(Star, Position({ x: 3 }), Velocity, Mass({ value: 42 }));
   world.spawn(DarkMatter, Position);
-  world.spawn(Flash({ life: 1 }));
+  world.spawn(Flash({ source: 'black-hole', life: 1 }));
   spriteActions(world).attach();
 
   measureGalaxy(world);
@@ -1024,6 +1024,7 @@ await test('a frame keeps its sprite data and sends each flash once', (t) => {
   assert.equal(sent.frame.measurements.stellarMass, 42);
   assert.equal(sent.frame.darkMatter, 0);
   assert.equal(sent.frame.bursts.length, 1);
+  assert.equal(sent.frame.bursts[0].source, 'black-hole');
   assert.equal(sent.frame.uploads.find((upload) => upload.column === 'position')!.values[0], 3);
 
   const next = snapshot(world, true, sent.data);

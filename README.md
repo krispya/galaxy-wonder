@@ -47,6 +47,7 @@ Append live routes to the galaxy link (`/s/{session}`). Public routes start at t
 | Route | Scope | Result |
 | --- | --- | --- |
 | `GET /state` | Live | Time, revision, speed, galaxy measurements, black holes and camera |
+| `GET /metrics?fields=gasMass,metallicity` | Live | Selected measurements, units and a cursor for subsequent reads |
 | `GET /black-holes` | Live | Physical positions, mass, feeding, luminosity and merger history |
 | `GET /camera` | Live | Focus, zoom, physical span, destination, dark matter visibility, distance and orbit angles |
 | `POST /actions` | Live | State after applying the JSON action, including the new ID for a spawn |
@@ -69,7 +70,31 @@ The relay handles live HTTP and MCP calls in arrival order for each galaxy. A fu
 {"action":"setView","spanKpc":20,"darkMatterVisible":true}
 ```
 
-Send one JSON object per POST. Distances are kpc, masses are solar masses, time is Myr and mass rates are per Myr. The simulator measures galaxy-wide properties every 0.5 Myr and after population edits. Revision advances with physics updates and applied agent changes. It does not track each rendered camera frame.
+Send one JSON object per POST. Distances are kpc, masses are solar masses, time is Myr and mass rates are per Myr. The simulator measures galaxy-wide properties on the first physics step at least 0.5 Myr after the previous measurement and after population edits. Revision advances with physics updates and applied agent changes.
+
+### Poll selected measurements
+
+Choose one to eight distinct names from `metrics.fields` in `/capabilities`. Each request reads the simulation's existing measurements. For example, to see how star formation, supernovae and hot gas have varied together, fetch the retained history and then ask for new samples.
+
+```js
+const fields = ['formationRate', 'supernovaePerMyr', 'hotGasMass', 'metallicity']
+const url = new URL(session.metrics)
+url.searchParams.set('fields', fields.join(','))
+url.searchParams.set('after', '0')
+const history = await (await fetch(url)).json()
+url.searchParams.set('after', String(history.cursor))
+const updates = await (await fetch(url)).json()
+```
+
+Omit `after` for the latest reading. The tab keeps 128 samples per run. Each sample has an `id`, its own `elapsed` time in Myr, and an `edited` flag for readings triggered by particle changes or black hole spawns. Several edits can share one timestamp. Use the returned `cursor` for the next poll. Empty `samples` means no new reading. If `truncated` is true, earlier samples have fallen out of history. Missing measurements appear as `null`.
+
+With in-tab access, call `await window.galaxy.query('metrics', { fields, after: 0 })` with the same array. Stellar feedback counts and deposited masses are cumulative. The corresponding rates cover the preceding `durationMyr`. The full state also includes mass-weighted mean gas temperature and stellar age, gas mass at or above one million K, current stellar mass younger than 10 Myr, and combined black hole mass and accretion rate.
+
+### Supernovae and enrichment
+
+Live state includes `stellarFeedback.sinceStart` and `stellarFeedback.recent`. The recent sample spans about 10 simulated Myr and includes its exact endpoints. Both report core-collapse bursts by stellar population, estimated individual core-collapse and Type Ia explosions, and actual masses of gas and metals deposited. Type Ia ejecta are tracked separately within the combined stellar return. `recent.metallicityChangePerMyr` is the net change in the galaxy-wide gas metal mass fraction, and `measurements.gasMetalMass` is the current metal mass in gas.
+
+`camera.flashes` counts active core-collapse bursts and black hole outbursts whose centers project into the rendered frame. See the [`stellar-feedback` science topic](src/agent/science.ts) for how the simulation models those events.
 
 ### Showing a scale or component
 
@@ -90,6 +115,7 @@ Register the relay's `/mcp` endpoint as a Streamable HTTP server in an MCP clien
 | Tool | Arguments |
 | --- | --- |
 | `observe_galaxy` | `query` set to `state`, `black-holes` or `camera` |
+| `poll_galaxy` | `fields` array of metric names and optional `after` cursor |
 | `change_galaxy` | `command` set to one action object |
 | `galaxy_science` | Optional `topic`, including `references` or `capabilities` |
 

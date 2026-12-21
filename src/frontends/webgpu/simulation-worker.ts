@@ -1,4 +1,4 @@
-import { editGalaxy, observeSession } from '../../agent/observe';
+import { editGalaxy, observeMetrics, observeSession } from '../../agent/observe';
 import type { Command } from '../../agent/protocol';
 import { blackHoleActions, type SpawnBlackHole } from '../../black-holes/actions';
 import { cosmosActions, type ParticleCounts } from '../../cosmos/actions';
@@ -29,6 +29,7 @@ export type FrameResponse = {
   behind: boolean;
   frame?: Snapshot;
   observation?: ReturnType<typeof observeSession>;
+  metrics?: ReturnType<typeof observeMetrics>;
   spawned?: number;
   error?: string;
   data: Float32Array<ArrayBuffer>;
@@ -72,16 +73,20 @@ self.onmessage = ({ data: request }: MessageEvent<FrameRequest>) => {
   // Publish input at this instant, even between adaptive steps or while paused.
   if (counts) cosmos.setParticleCounts(counts);
   if (spawns) for (const spawn of spawns) blackHoleActions(world).spawn(spawn);
-  const edit = request.command ? editGalaxy(world, request.command) : undefined;
+  const { command } = request;
+  const edit =
+    typeof command === 'object' && 'action' in command ? editGalaxy(world, command) : undefined;
   const gasEdited = counts?.gas !== undefined || !!edit?.gasEdited;
   const edited = counts || spawns || edit?.resized || edit?.spawned;
   if (edited) {
     attachSprites(world);
     observeGalaxy(world, { gasEdited, spawned: !!(spawns || edit?.spawned) });
   } else if (stepped || !data.length) observeGalaxy(world);
-  if (stepped || edited || (typeof request.command === 'object' && !edit?.error)) revision++;
+  if (stepped || edited || (edit && !edit.error)) revision++;
   if (edit?.error) reply.error = edit.error;
-  else if (request.command) {
+  else if (typeof command === 'object' && 'query' in command) {
+    reply.metrics = observeMetrics(world, revision, command);
+  } else if (command) {
     reply.observation = observeSession(world, revision);
     reply.spawned = edit?.spawned;
   }

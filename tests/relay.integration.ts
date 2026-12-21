@@ -157,6 +157,27 @@ test(
     assert.equal(info.session.actions, other.link + '/actions');
     assert.equal(info.session.state, other.link + '/state');
     assert.equal(info.session.camera, other.link + '/camera');
+    assert.equal(info.session.metrics, other.link + '/metrics');
+    assert.equal(
+      tools.find((tool) => tool.name === 'poll_galaxy')?.annotations?.readOnlyHint,
+      true
+    );
+    const fields = ['supernovaePerMyr', 'hotGasMass'];
+    const metrics = info.session.metrics + '?fields=' + fields.join(',');
+    assert.deepEqual(await (await fetch(metrics)).json(), { echo: { query: 'metrics', fields } });
+    const requestMetrics = { query: 'metrics', fields, after: 8 };
+    assert.deepEqual(await (await fetch(metrics + '&after=8')).json(), { echo: requestMetrics });
+    const poll = await client.callTool({
+      name: 'poll_galaxy',
+      arguments: { session: other.link, fields, after: 8 },
+    });
+    assert.equal(poll.isError, false);
+    assert.deepEqual(other.commands.at(-1), requestMetrics);
+    const sent = other.commands.length;
+    for (const search of ['', '?fields=due', '?fields=gasMass&after=', '?fields=gasMass&after=1.5'])
+      assert.equal((await fetch(info.session.metrics + search)).status, 400);
+    assert.equal((await other.post(requestMetrics)).status, 400);
+    assert.equal(other.commands.length, sent);
     assert.equal(info.session.skill, base + '/SKILL.md');
     const guide = await fetch(info.session.skill);
     assert.equal(guide.status, 200);

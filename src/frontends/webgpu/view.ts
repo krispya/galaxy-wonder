@@ -81,7 +81,7 @@ export async function startView(
     sent = waiting;
     waiting = undefined;
     const command = sent?.command;
-    if (sent && typeof command === 'object') {
+    if (sent && typeof command === 'object' && 'action' in command) {
       if (command.action === 'setSpeed') timeActions(world).setSpeed(command.speed);
       if (command.action === 'zoomTo') camera.zoomTo(command.level);
       if (command.action === 'setView') {
@@ -119,9 +119,11 @@ export async function startView(
     if (sent) {
       const { command } = sent;
       const state = reply.observation;
-      if (!state) replyTo(sent, { error: reply.error ?? 'No observation.' });
+      if (reply.metrics) replyTo(sent, reply.metrics);
+      else if (!state) replyTo(sent, { error: reply.error ?? 'No observation.' });
       else {
-        if (typeof command === 'object' && command.action === 'focus') camera.focus(command.id);
+        if (typeof command === 'object' && 'action' in command && command.action === 'focus')
+          camera.focus(command.id);
         const view = observeCamera(world, hidden);
         const stamp = { elapsed: state.elapsed, revision: state.revision };
         const result =
