@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { MAX_DARK_MATTER_COUNT, MAX_GAS_COUNT } from '../halo/config';
+import { viewGuide } from './guide';
 import { maxHoles, speeds } from './limits';
 
 const coordinate = z.number().min(-2000).max(2000);
@@ -80,13 +81,14 @@ export const capabilities = {
   version: 1,
   queries: query.options,
   actions: z.toJSONSchema(action, { target: 'draft-2020-12' }),
+  viewGuide,
   limits: {
     setParticles:
       'Specify gas or darkMatter or both. Stars and gas share the gas budget. The response includes actual counts.',
     spawnBlackHole:
       'Use a nonzero offset. At most ' + maxHoles + ' simultaneous holes via the API.',
     zoomTo:
-      'Logarithmic distance from 0 (wide) to 1 (close). camera.zoomTarget reports the destination during motion.',
+      'Logarithmic distance from 0 (wide) to 1 (close). camera.zoomLevel updates immediately. camera.rendered.zoomLevel follows during motion.',
     setView:
       'Supply target, spanKpc or darkMatterVisible, or combine them. A span alone keeps the current focus. See camera.minSpanKpc and camera.maxSpanKpc for the current screen.',
   },

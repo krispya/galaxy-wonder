@@ -44,11 +44,13 @@ test('each rendering world owns its camera inputs and Klipp motion', (t) => {
   const initial = b.state();
   a.actions.turn(0.5, 0.2);
   a.actions.zoomTo(0.5);
-  assert.equal(a.state().distance, initial.distance);
+  assert.equal(a.state().zoomLevel, 0.5);
+  assert.equal(a.state().rendered.distance, initial.distance);
   assert.ok(a.state().transitioning);
   assert.deepEqual(b.state(), initial);
   a.frame(0.5);
-  assert.ok(a.state().distance < initial.distance);
+  assert.ok(a.state().rendered.distance < initial.distance);
+  assert.ok(a.state().rendered.distance > a.state().distance);
   assert.notEqual(a.state().theta, initial.theta);
   assert.deepEqual(b.state(), initial);
 });
@@ -130,7 +132,10 @@ test('the ruler stays fixed while its label follows the center plane through zoo
 
 test('physical framing matches the projected short edge at galaxy and close-up scales', (t) => {
   const { camera, canvas, actions, frame, state } = setup(t);
-  for (const [width, height] of [[1920, 1080], [390, 844]]) {
+  for (const [width, height] of [
+    [1920, 1080],
+    [390, 844],
+  ]) {
     canvas.width = width;
     canvas.height = height;
     for (const spanKpc of [450, 20, 0.1, 1e-6, 1e-10]) {
@@ -217,6 +222,56 @@ test('a view command glides focus and zoom together and freezes during placement
   assert.equal(state().transitioning, false);
   actions.focus(2);
   assert.equal(state().transitioning, true);
+});
+
+test('a hidden tab commits the halo scale immediately and animates it on return', (t) => {
+  const { world, actions, frame, state } = setup(t);
+  world.set(Measurements, { darkMatterRadius90: 160 });
+  const before = state();
+  assert.equal(actions.setView({ action: 'setView', target: 'halo' }), undefined);
+  const pending = observeCamera(world, true);
+  assert.equal(pending.tabVisible, false);
+  assert.equal(pending.transitioning, true);
+  assert.equal(pending.darkMatterVisible, true);
+  assert.deepEqual(pending.rendered, before.rendered);
+  assert.ok(Math.abs(pending.spanKpc - 400) < 1e-8);
+  assert.equal(pending.distance, pending.zoomTarget!.distance);
+  assert.equal(pending.zoomLevel, pending.zoomTarget!.zoomLevel);
+  assert.match(pending.transitionNote!, /switch back/i);
+  assert.deepEqual(observeCamera(world, true), pending);
+
+  actions.setPlacing(true);
+  frame(1);
+  assert.match(state().transitionNote!, /places a black hole/);
+  actions.setPlacing(false);
+  frame(0.5);
+  assert.equal(state().tabVisible, true);
+  assert.equal(state().distance, pending.distance);
+  assert.ok(
+    state().rendered.distance > before.distance && state().rendered.distance < pending.distance
+  );
+  frame(0.5);
+  assert.deepEqual(state().rendered, pending.zoomTarget);
+  assert.equal(state().distance, pending.distance);
+  assert.equal(state().transitioning, false);
+  assert.equal(state().transitionNote, undefined);
+});
+
+test('retargets replace the committed scale and manual input takes over from the rendered view', (t) => {
+  const { actions, frame, state } = setup(t);
+  actions.setView({ action: 'setView', spanKpc: 20 });
+  assert.ok(Math.abs(state().spanKpc - 20) < 1e-8);
+  frame(0.25);
+  const during = state().rendered;
+  actions.zoomTo(0.5);
+  assert.equal(state().zoomLevel, 0.5);
+  assert.deepEqual(state().rendered, during);
+  actions.zoom(-0.1);
+  assert.equal(state().zoomTarget, null);
+  assert.equal(state().distance, during.distance);
+  frame(1 / 60);
+  assert.equal(state().distance, state().rendered.distance);
+  assert.ok(state().distance < during.distance);
 });
 
 test('view presets use live radii, synchronize visibility and reject unavailable sizes atomically', (t) => {

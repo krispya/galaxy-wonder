@@ -6,7 +6,7 @@ A galaxy formation simulation using [Koota](https://github.com/pmndrs/koota).
 
 ## Connect an agent
 
-Open **Agent** (shortcut **3**) and click **ChatGPT**. Send the prepared prompt. It asks ChatGPT to read this galaxy's live URL and confirm the elapsed time and gas mass. The prompt contains no measurements. While sharing is on, choose **Stop sharing** beside **References** to end access for all agents.
+Open **Agent** (shortcut **3**) and click **ChatGPT**. Send the prepared prompt. It asks ChatGPT to read the live session and its linked skill, then report the elapsed time and gas mass. While sharing is on, choose **Stop sharing** beside **References** to end access for all agents.
 
 **Claude** opens the same prompt. **Gemini** copies it for you to paste. Use **Copy prompt** for another agent or if signing in clears the prompt. **Ask on your phone** creates a QR code for ChatGPT or Claude. **Science** and **References** open model notes and links to the cited papers without starting a session.
 
@@ -19,6 +19,12 @@ The first assistant, copy or phone button starts a session on the [test relay](h
 - Without a relay, the prompt describes how an agent controlling this tab can use `window.galaxy`. Try `await window.galaxy.query('state')` or pause the clock with `await window.galaxy.execute({ action: 'setSpeed', speed: 0 })`.
 
 Keep the tab open. A session lasts one hour or until you disconnect, reload or lose the connection. **Stop sharing** cancels queued requests. Changes already sent to the simulation may still complete. Starting again creates a new link. Background tabs tick on a timer while connected, but browsers can slow or suspend them.
+
+### Give an assistant the Galaxy Wonder skill
+
+The first GET of a session link includes a short `viewGuide` with ready-to-send commands and a `session.skill` link to [SKILL.md](public/skills/galaxy-wonder/SKILL.md). The same guide is available as an MCP resource and on GitHub Pages under `skills/galaxy-wonder/SKILL.md`. The prompt and response provide guidance directly, so the assistant needs no skill installation. Changing a view requires HTTP POST access or a connected MCP client.
+
+Try “Show me the dark matter halo.” The assistant can send `{"action":"setView","target":"halo"}` once. On a phone, switch back to the **same tab** to watch the camera move. The blue overlay shows projected dark matter mass.
 
 ### Try it locally
 
@@ -45,6 +51,7 @@ Append live routes to the galaxy link (`/s/{session}`). Public routes start at t
 | `GET /camera` | Live | Focus, zoom, physical span, destination, dark matter visibility, distance and orbit angles |
 | `POST /actions` | Live | State after applying the JSON action, including the new ID for a spawn |
 | `GET /capabilities` | Public | Command schemas, units and limits |
+| `GET /SKILL.md` | Public | Portable agent instructions and view examples |
 | `GET /science`, `GET /science/{topic}` | Public | Equations, model assumptions, interpretation and limitations |
 | `GET /references` | Public | Research links, source locations and implementation notes |
 
@@ -72,7 +79,9 @@ The optional `target` centers on the primary black hole and frames a diameter wi
 
 The state includes `measurements.stellarRadius90`, `gasRadius90` and `darkMatterRadius90`. Each estimates the three-dimensional radius enclosing 90% of that component's current mass about the primary, in kpc. Zero means empty or unresolved. `halfMassRadius` is the stellar half-mass radius. `initialVirialRadius` is the fixed radius used to seed the halo at 200 times the critical density.
 
-Klipp drives the orbit and aim. Camera commands update the requested view, and the render worker eases focus and zoom together over one second of visible camera motion, even with the simulation clock paused. New commands start from the current view. `camera.spanKpc`, `distance` and `zoomLevel` describe the current view. During a zoom, `camera.zoomTarget` contains the destination in those same units. Wait for `camera.transitioning` to become false and check the current view before confirming arrival. Dragging the ruler takes over with a shorter damping time. If an older tab cannot report camera transitions, the relay returns 409 for camera moves. Open a new tab to use the updated camera while preserving the old simulation.
+Camera commands set `camera.spanKpc`, `distance` and `zoomLevel` immediately. The action response and subsequent reads report the new settings even in a hidden tab. `camera.rendered` gives the same three fields for the displayed frame. Klipp eases focus and zoom over one second of visible time, even with the simulation clock paused. During a zoom, `camera.zoomTarget` also contains the destination. A new command or manual input takes over from the displayed view. Dragging the ruler has a shorter damping time.
+
+When `camera.tabVisible` is false, the renderer waits for the user to return. Confirm the settings from the action response and follow `camera.transitionNote`. To check whether the animation finished, look for `camera.transitioning` to become false and compare `camera.rendered` with the requested framing. Older tabs may report the destination only under `zoomTarget`. If the tab cannot report transitions, the relay returns 409 for camera moves.
 
 ### MCP
 

@@ -1,6 +1,7 @@
 import { action, capabilities, query, type Command } from '../src/agent/protocol';
 import { science } from '../src/agent/science';
 import references from '../public/agent/references.json';
+import skill from '../public/skills/galaxy-wonder/SKILL.md';
 import { mcp } from './mcp';
 import { failure, GalaxySession } from './session';
 
@@ -91,6 +92,13 @@ export default {
       return mcp(request, invoke);
     }
     if (request.method === 'GET') {
+      if (path === '/SKILL.md')
+        return new Response(skill, {
+          headers: {
+            'Content-Type': 'text/markdown; charset=utf-8',
+            'Access-Control-Allow-Origin': '*',
+          },
+        });
       if (path === '/capabilities') return json(capabilities);
       if (path === '/references') return json(references);
       if (path === '/science') return json(science);
@@ -123,12 +131,15 @@ export default {
         session: {
           access: 'read and modify',
           state: base + '/state',
+          camera: base + '/camera',
           actions: base + '/actions',
+          skill: url.origin + '/SKILL.md',
           capabilities: url.origin + '/capabilities',
           science: url.origin + '/science',
           references: url.origin + '/references',
           mcp: url.origin + '/mcp',
         },
+        viewGuide: capabilities.viewGuide,
         units: capabilities.units,
       });
     }

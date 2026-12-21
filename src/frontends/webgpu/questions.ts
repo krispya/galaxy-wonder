@@ -12,28 +12,19 @@ export function chatLink(provider: keyof typeof destinations, question: string) 
   return destinations[provider] + encodeURIComponent(question);
 }
 
-// Don't embed the answer. The assistant must read the selected galaxy before
-// it can report a measurement or confirm that it reached the session.
+// Keep commands in the session guide so the handoff also fits a phone QR code.
 export function connectionPrompt(link?: string) {
   return [
-    'Connect to my live Galaxy Wonder simulation.',
     link
-      ? link +
-        '\nRead this session now with HTTP GET. If you have the Galaxy Wonder tools, you can call observe_galaxy with this URL as session and "state" as query.'
-      : 'In my open Galaxy Wonder tab, run await window.galaxy.query("state"). Use window.galaxy.capabilities and window.galaxy.execute(action) for requested changes.',
-    'Confirm by reporting the elapsed time in Myr and gas mass in solar masses from the live response. If you cannot read it, say so.',
-    'Use the same link for fresh readings and follow-up questions. Only make changes I request.',
+      ? 'Read my Galaxy Wonder session and its linked SKILL.md.\n' + link
+      : 'In my Galaxy Wonder tab, run await window.galaxy.query("state"). Use window.galaxy.capabilities and window.galaxy.execute(action) for edits.',
+    'Report live elapsed time and gas mass, or say if unavailable. Only make changes I request.',
   ].join('\n');
 }
 
 // Keep the phone link short enough to scan without a URL shortener or a server.
 export function phoneQuestion(sample: Readout['sample'], link?: string) {
-  if (link && !isLoopback(link)) {
-    return (
-      'Connect to my live Galaxy Wonder simulation. Read this URL and report elapsed time and gas mass to confirm. Only edit if asked.\n' +
-      link
-    );
-  }
+  if (link && !isLoopback(link)) return connectionPrompt(link);
   const number = (value: number) => Number(value.toPrecision(3));
   return [
     'Explain my simulated galaxy after ' + number(sample.elapsed) + ' Myr in simple terms.',

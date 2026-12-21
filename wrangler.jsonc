@@ -2,6 +2,7 @@
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "galaxy-wonder-relay",
   "main": "relay/index.ts",
+  "rules": [{ "type": "Text", "globs": ["**/SKILL.md"], "fallthrough": true }],
   "compatibility_date": "2026-06-01",
   "compatibility_flags": ["nodejs_compat"],
   "vars": { "APP_ORIGIN": "https://krispya.github.io" },

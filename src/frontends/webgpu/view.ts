@@ -122,7 +122,7 @@ export async function startView(
       if (!state) replyTo(sent, { error: reply.error ?? 'No observation.' });
       else {
         if (typeof command === 'object' && command.action === 'focus') camera.focus(command.id);
-        const view = observeCamera(world);
+        const view = observeCamera(world, hidden);
         const stamp = { elapsed: state.elapsed, revision: state.revision };
         const result =
           command === 'camera'

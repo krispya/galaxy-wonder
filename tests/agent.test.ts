@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { isDeepStrictEqual } from 'node:util';
 import { maxHoles } from '../src/agent/limits';
 import { editGalaxy, observeSession } from '../src/agent/observe';
-import { command } from '../src/agent/protocol';
+import { capabilities, command } from '../src/agent/protocol';
 import { relayOrigin } from '../src/agent/relay';
 import { BlackHole } from '../src/black-holes/traits';
 import { Mass, Position, Velocity } from '../src/bodies/traits';
@@ -29,6 +31,7 @@ test('every assistant and phone prompt uses the deployed session by default', ()
     { elapsed: 0, gas: 0, stars: 0, darkMatter: 0, formationRate: 0, hole: undefined },
     link
   );
+  assert.equal(phone, connectionPrompt(link));
   for (const prompt of [connectionPrompt(link), phone]) {
     assert.ok(prompt.includes(link));
     assert.doesNotMatch(prompt, /localhost|127\.0\.0\.1|window\.galaxy/);
@@ -45,15 +48,31 @@ test('ChatGPT asks for a fresh reading from the exact session selected by the cl
     assert.equal(gpt.origin, 'https://chatgpt.com');
     assert.equal(gpt.searchParams.get('prompt'), prompt);
     assert.equal(prompt.split('\n')[1], link);
-    assert.match(prompt, /HTTP GET/);
-    assert.match(prompt, /observe_galaxy/);
+    assert.match(prompt, /read.*SKILL\.md/i);
     assert.match(prompt, /elapsed time.*gas mass/);
-    assert.doesNotMatch(prompt, /snapshot|window.galaxy/i);
+    assert.match(prompt, /only make changes I request/i);
+    assert.doesNotMatch(prompt, /snapshot|window\.galaxy|setView|zoomTo|\{.*\}/i);
     const claude = new URL(chatLink('claude', prompt));
     assert.equal(claude.searchParams.get('q'), prompt);
     const next = connectionPrompt(origin + '/s/abcdef0123456789');
     assert.ok(!next.includes(link));
   }
+});
+
+test('the session guide and portable skill give executable, view-only recipes', () => {
+  const skill = readFileSync('public/skills/galaxy-wonder/SKILL.md', 'utf8');
+  const recipes = Array.from(skill.matchAll(/`(\{.*?\})`/g), ([, json]) =>
+    command.parse(JSON.parse(json))
+  );
+  for (const example of Object.values(capabilities.viewGuide.examples)) {
+    assert.ok(recipes.some((recipe) => isDeepStrictEqual(recipe, example)));
+  }
+  for (const recipe of recipes)
+    assert.ok(typeof recipe === 'object' && recipe.action === 'setView');
+  assert.deepEqual(capabilities.viewGuide.examples.showDarkMatterHalo, {
+    action: 'setView',
+    target: 'halo',
+  });
 });
 
 test('agents in a tab without a relay get the browser API instructions', () => {

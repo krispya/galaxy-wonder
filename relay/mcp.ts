@@ -2,9 +2,11 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { CfWorkerJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/cfworker';
 import { z } from 'zod';
+import { haloCommand, viewGuide } from '../src/agent/guide';
 import { action, capabilities, query, type Command } from '../src/agent/protocol';
 import { science } from '../src/agent/science';
 import references from '../public/agent/references.json';
+import skill from '../public/skills/galaxy-wonder/SKILL.md';
 
 type Invoke = (session: string, command: Command) => Promise<{ status: number; body: object }>;
 
@@ -13,9 +15,23 @@ function result(value: object, isError = false) {
 }
 
 export async function mcp(request: Request, invoke: Invoke) {
+  const showHalo =
+    'For “show me dark matter”, call change_galaxy once with command ' + haloCommand + '.';
   const server = new McpServer(
     { name: 'galaxy-wonder', version: '1.0.0' },
-    { jsonSchemaValidator: new CfWorkerJsonSchemaValidator() }
+    {
+      jsonSchemaValidator: new CfWorkerJsonSchemaValidator(),
+      instructions: 'Only make requested changes. ' + showHalo + ' ' + viewGuide.motion,
+    }
+  );
+  server.registerResource(
+    'galaxy-wonder',
+    new URL('/SKILL.md', request.url).href,
+    {
+      description: 'Live view commands, camera feedback and science guide.',
+      mimeType: 'text/markdown',
+    },
+    (uri) => ({ contents: [{ uri: uri.href, mimeType: 'text/markdown', text: skill }] })
   );
   const session = z
     .string()
@@ -26,7 +42,7 @@ export async function mcp(request: Request, invoke: Invoke) {
     'observe_galaxy',
     {
       description:
-        'Read a shared tab. State includes stellar, gas and dark matter radii enclosing 90% of their mass. Camera includes darkMatterVisible, spanKpc and zoomTarget. Time in Myr, distances in kpc, masses in solar masses and mass rates per Myr.',
+        'Read a shared tab. State includes stellar, gas and dark matter radii enclosing 90% of their mass. camera.darkMatterVisible and camera.spanKpc update immediately. camera.rendered follows during animation. Time in Myr, distances in kpc, masses in solar masses and mass rates per Myr.',
       inputSchema: { session, query },
       annotations: read,
     },
@@ -39,7 +55,8 @@ export async function mcp(request: Request, invoke: Invoke) {
     'change_galaxy',
     {
       description:
-        'Change the shared simulation. Use setView for visual feedback, including framing the halo or galaxy, setting the visible span and showing dark matter. camera.zoomTarget is null once the zoom settles. Spawning and particle edits can permanently change this run. Never retry blindly.',
+        showHalo +
+        ' Use setView for the galaxy, gas or a physical span. Follow camera.transitionNote while moving. Spawning and particle edits can permanently change this run. Never retry blindly.',
       inputSchema: { session, command: action },
       annotations: {
         readOnlyHint: false,

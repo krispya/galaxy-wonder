@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -155,6 +156,27 @@ test(
     assert.equal(info.session.access, 'read and modify');
     assert.equal(info.session.actions, other.link + '/actions');
     assert.equal(info.session.state, other.link + '/state');
+    assert.equal(info.session.camera, other.link + '/camera');
+    assert.equal(info.session.skill, base + '/SKILL.md');
+    const guide = await fetch(info.session.skill);
+    assert.equal(guide.status, 200);
+    assert.match(guide.headers.get('Content-Type')!, /text\/markdown/);
+    const skill = readFileSync('public/skills/galaxy-wonder/SKILL.md', 'utf8');
+    assert.equal(await guide.text(), skill);
+    const resources = await client.listResources();
+    assert.ok(resources.resources.some((r) => r.uri === info.session.skill));
+    const { contents } = await client.readResource({ uri: info.session.skill });
+    assert.ok('text' in contents[0]);
+    assert.equal(contents[0].text, skill);
+    const example = info.viewGuide.examples.showDarkMatterHalo;
+    assert.deepEqual(example, { action: 'setView', target: 'halo' });
+    assert.ok(client.getInstructions()?.includes(JSON.stringify(example)));
+    const shown = await fetch(info.session.actions, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(example),
+    });
+    assert.deepEqual(await shown.json(), { echo: example });
     assert.equal(info.units.elapsed, 'Myr');
     assert.equal((await (await fetch(main.link)).json()).session.actions, main.link + '/actions');
 

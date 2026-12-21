@@ -37,6 +37,7 @@ const paths = Object.fromEntries(
     'session',
     ...capabilities.queries,
     'actions',
+    'SKILL.md',
     'science',
     'science/{topic}',
     'references',
@@ -48,7 +49,7 @@ const paths = Object.fromEntries(
       name === 'session' ? '/s/{session}' : (live ? '/s/{session}/' : '/') + name,
       {
         [write ? 'post' : 'get']: {
-          operationId: name.replace(/[^a-z]/g, '_'),
+          operationId: name === 'SKILL.md' ? 'skill' : name.replace(/[^a-z]/g, '_'),
           ...(live && {
             parameters: [
               {
@@ -77,7 +78,7 @@ const paths = Object.fromEntries(
             },
           }),
           responses: {
-            200: { description: 'JSON result' },
+            200: { description: name === 'SKILL.md' ? 'Markdown guide for agents' : 'JSON result' },
             default: { description: 'Request failed' },
           },
         },
