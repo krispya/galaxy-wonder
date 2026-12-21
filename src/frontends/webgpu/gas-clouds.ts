@@ -172,11 +172,42 @@ export const gasCloudCode = /* wgsl */ `
     return smoothstep(2.0, 22.0, pixels);
   }
 
+  fn nebulaRay(pixel: vec2f) -> vec3f {
+    let uv = (pixel - 0.5 * frame.viewport) * vec2f(1.0, -1.0) / frame.scale;
+    return normalize((vec4f(uv, -1.0, 0.0) * frame.view).xyz);
+  }
+
+  fn nebulaTint(tint: vec3f) -> vec3f {
+    let near = 1.0 - smoothstep(0.04, 0.65, frame.distance);
+    return tint * (1.0 - 0.67 * near);
+  }
+
+  // Give the glow a broad, tapered edge as the clearing front starts to resolve.
+  fn nebulaProfile(in: Varyings) -> f32 {
+    let pixels = in.cloud.w;
+    let detail = smoothstep(3.5, 11.0, pixels) * (1.0 - smoothstep(32.0, 68.0, pixels));
+    if (detail <= 0.0) { return 1.0; }
+
+    let axis = (frame.view * vec4f(in.clearing.xyz, 0.0)).xy;
+    let tilt = length(axis);
+    let normal = axis / max(tilt, 0.01);
+    let sweep = dot(in.corner, vec2f(-normal.y, normal.x));
+    let bend = mix(0.28, 0.76, in.rimStyle.z);
+    let arc = sweep * (bend * sweep + 0.42 * in.cloud.y) + 0.22 * in.cloud.z;
+    let gap = dot(in.corner, normal) - arc;
+    let blur = 0.16 + 1.8 / pixels;
+    let bank = smoothstep(-blur, blur, gap);
+    let rim = exp2(-abs(gap) / blur);
+    let taper = 1.0 - mix(0.27, 0.54, in.rimStyle.y)
+      * smoothstep(0.12, 0.78, sweep * sign(in.cloud.z));
+    let profile = (0.26 + 0.68 * bank + 0.98 * rim) * taper;
+    return mix(1.0, profile, detail * smoothstep(0.12, 0.55, tilt));
+  }
+
   // A rippled clearing front approximates the structure below the gas smoothing length.
   // The strongest emission is where the ray grazes the front.
-  fn resolvedNebula(in: Varyings, tint: vec3f) -> vec4f {
-    let uv = (in.position.xy - 0.5 * frame.viewport) * vec2f(1.0, -1.0) / frame.scale;
-    let ray = normalize((vec4f(uv, -1.0, 0.0) * frame.view).xyz);
+  fn resolvedNebula(in: Varyings, tint: vec3f, glowShare: f32, profile: f32) -> vec4f {
+    let ray = nebulaRay(in.position.xy);
     let along = dot(ray, in.toCloud.xyz);
     let closest = along * ray - in.toCloud.xyz;
     let r2 = mix(dot(in.corner, in.corner), dot(closest, closest), in.toCloud.w);
@@ -187,19 +218,24 @@ export const gasCloudCode = /* wgsl */ `
 
     let axis = in.clearing.xyz;
     let age = in.clearing.w;
-    // Flow flattens the curved front along one axis and can bend it back into a fold.
-    // Find the tangent along the ray, damping the shift where the curvature vanishes.
-    let flow = in.front.xyz;
-    let bend = in.front.w;
-    let tilt = dot(ray, flow);
-    let slope = tilt * dot(closest, flow) - dot(ray, axis);
-    let curvature = bend - tilt * tilt;
-    let shift = slope * curvature / (curvature * curvature + 0.14);
+    // The two bends can form a bowl, a flatter sheet or a saddle. Find the
+    // tangent along the ray, damping the shift where the curvature vanishes.
+    let grain = in.front.xyz;
+    let crossGrain = cross(axis, grain);
+    let bends = vec2f(in.front.w, in.rimStyle.x);
+    let tilt = vec2f(dot(ray, grain), dot(ray, crossGrain));
+    let across = vec2f(dot(closest, grain), dot(closest, crossGrain));
+    let slope = dot(ray, axis) + dot(bends * tilt, across);
+    let curvature = dot(bends, tilt * tilt);
+    let shift = clamp(-slope * curvature / (curvature * curvature + 0.13), -chord, chord);
     let path = along + shift;
     let tangent = closest + shift * ray;
 
     // All four pockets sample the same parent cloud at the tangent point.
-    let q = in.parent.xyz + in.parent.w * tangent;
+    let tear = in.rimStyle.y;
+    let sheet = in.rimStyle.z;
+    let sweep = dot(tangent, grain);
+    let q = in.parent.xyz + in.parent.w * (tangent - 0.52 * sheet * sweep * grain);
     let pixels = in.cloud.w;
     let distant = 1.0 - smoothstep(50.0, 195.0, pixels);
     let scale = 0.92 + 0.8 * in.cloud.x;
@@ -209,52 +245,59 @@ export const gasCloudCode = /* wgsl */ `
     let ripple = folds(q * 4.2, max(2.1, mip));
     let curl = folds(q * 10.0, max(1.35, mip + 1.0));
     let cleared = smoothstep(-0.5, 4.6, age);
-    let torn = smoothstep(-0.42, 0.36, in.cloud.x);
-    let edge = -0.27 + 0.33 * cleared + mix(0.17, 0.45, torn) * (bank - 0.6)
-      + mix(0.035, 0.13, torn) * (ripple - 0.55) + 0.014 * curl;
+    let edge = -0.30 + 0.33 * cleared + 0.16 * in.cloud.z
+      + mix(0.13, 0.48, tear) * (bank - 0.6)
+      + mix(0.026, 0.15, tear) * (ripple - 0.55) + 0.014 * curl;
     let side = dot(tangent, axis);
-    let reach = dot(tangent, flow);
-    let gap = side + 0.5 * (bend * dot(tangent, tangent) - reach * reach) - edge;
+    let local = across + shift * tilt;
+    let gap = side + 0.5 * dot(bends, local * local) - edge;
 
     // A sheet seen face on glows more diffusely than its rim.
-    let facing = smoothstep(0.18, 0.85, abs(slope - curvature * shift));
+    let facing = smoothstep(0.18, 0.85, abs(slope + curvature * shift));
     // Keep the main rim about a pixel wide as its finer branches merge into it.
     let blur = 1.35 * distant / pixels;
-    let width = length(vec2f(0.008 + 0.01 * ripple + 0.009 * torn + 0.046 * facing, blur));
+    let width = length(vec2f(0.006 + 0.014 * sheet + 0.012 * ripple + 0.046 * facing, blur));
     let lit = smoothstep(0.42, 1.35, bank + 0.31 * ripple + 0.24 * side);
-    let spacing = 0.073 * (ripple - 0.4) + 0.14 * in.cloud.z;
-    let branch = smoothstep(0.28, 1.14, curl) * exp2(-abs(gap + spacing) / max(0.017, blur));
-    let filament = exp2(-abs(gap) / width) * (1.0 - 0.79 * facing) + 0.61 * branch * (1.0 - facing);
-    let haze = exp2(-abs(gap) * 6.0) * (0.24 + 0.37 * bank + 0.17 * ripple);
+    let spacing = 0.052 + 0.16 * in.cloud.z + 0.11 * (ripple - 0.4);
+    let branch = smoothstep(0.36, 1.34, curl + 0.26 * local.y)
+      * exp2(-abs(gap + spacing) / max(mix(0.014, 0.036, sheet), blur));
+    let intact = mix(1.0, smoothstep(0.47, 1.36, ripple + 0.38 * bank - 0.34 * sweep), tear);
+    let filament = intact * exp2(-abs(gap) / width) * (1.0 - 0.79 * facing)
+      + mix(0.22, 0.88, tear) * branch * (1.0 - facing);
+    let haze = exp2(-abs(gap) * mix(8.1, 4.1, sheet)) * (0.24 + 0.37 * bank + 0.17 * ripple);
     let wisps = folds(in.cloud.xyz + frequency * scale * closest, max(0.9, mip));
     // Spread unresolved light through the same wisps as the rim narrows.
     let veil = (0.035 + 0.16 * lit) * (0.27 + 0.73 * wisps) * exp(-r2 * layer.sharpness)
       * (1.0 + 4.5 * distant);
     let rim = filament * (0.65 + 0.89 * curl) * smoothstep(-0.1, 0.35, path);
-    let edges = lit * (haze * (0.32 + 0.16 * wisps) + rim);
+    let glow = profile * veil + lit * haze * (0.32 + 0.16 * wisps);
+    // Let the volume take over the diffuse glow while retaining the thin clearing fronts.
+    let rimShare = 1.0 - 0.52 * in.rimStyle.w;
+    let emission = glowShare * glow + rimShare * lit * rim;
     let arrival = 0.3 + 0.9 * dot(closest, axis) + 0.6 * lit;
     let light = illumination(tint, age - arrival, lit);
 
     // Dust attenuates the rim at its own depth, including during a flythrough.
     let depth = -0.5 * layer.size * max(0.01, path) * (frame.view * vec4f(ray, 0.0)).z;
-    return vec4f(light * (veil + edges) * (1.0 - r2) * visible, depth);
+    return vec4f(light * emission * (1.0 - r2) * visible, depth);
   }
 
   // Return light and its depth for foreground dust and lensing.
   fn nebula(in: Varyings) -> vec4f {
     // Soften distant stellar nurseries as the camera enters the nuclear gas.
-    let near = 1.0 - smoothstep(0.04, 0.65, frame.distance);
-    let tint = in.tint * (1.0 - 0.67 * near);
+    let tint = nebulaTint(in.tint);
+    let glowShare = 1.0 - 0.90 * in.rimStyle.w;
+    let profile = nebulaProfile(in);
     let resolved = nebulaDetail(in.cloud.w);
     var threads = vec4f(0.0);
     if (resolved > 0.0) {
-      threads = resolvedNebula(in, tint);
+      threads = resolvedNebula(in, tint, glowShare, profile);
       if (resolved == 1.0) { return threads; }
     }
 
     let r2 = dot(in.corner, in.corner);
     if (r2 >= 1.0) { discard; }
-    let glow = exp(-r2 * layer.sharpness) * (1.0 - r2);
+    let glow = glowShare * profile * exp(-r2 * layer.sharpness) * (1.0 - r2);
     let distant = vec4f(glow * illumination(tint, in.clearing.w - 0.6, 0.5), in.depth);
     return mix(distant, threads, resolved);
   }

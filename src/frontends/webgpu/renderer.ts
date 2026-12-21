@@ -6,6 +6,7 @@ import { gasCloudCode } from './gas-clouds';
 import { FLOW_LENGTH, FLOW_SIZE } from './gas-flow';
 import { createInterior, interiorCode } from './interstellar-gas';
 import { createDiskPasses, createLens, type Lens, placeLens } from './lens';
+import { createNebulaVolume, nebulaBoundsCode, nebulaRayCode } from './nebulae';
 import { createShading, NEBULA_DIAMETER } from './shading';
 import { starlightCode } from './starlight';
 import { haloCode, lightClouds, volumeCode } from './volume';
@@ -69,6 +70,8 @@ const frameCode = /* wgsl */ `
     hasInflow: f32,
     glare: f32,
     radiation: vec2f,
+    nebulaVolume: f32,
+    nebulaViewport: vec2f,
   };
   @group(0) @binding(0) var<uniform> frame: Frame;
 
@@ -252,6 +255,7 @@ const dustCode = /* wgsl */ `
 const pointCode = /* wgsl */ `
   ${frameCode}
   ${dustCode}
+  ${nebulaBoundsCode}
   // Size is what every particle of the layer measures across, or zero where each has its own
   struct Layer { smallest: f32, sharpness: f32, star: f32, leaves: f32, size: f32 };
   @group(1) @binding(0) var<uniform> layer: Layer;
@@ -282,6 +286,7 @@ const pointCode = /* wgsl */ `
     @location(10) @interpolate(flat) toCloud: vec4f,
     @location(11) @interpolate(flat) front: vec4f,
     @location(12) @interpolate(flat) glowRadius: f32,
+    @location(13) @interpolate(flat) rimStyle: vec4f,
   };
 
   // A corner of a particle's quad, as wide as wanted in pixels but no smaller than the smallest
@@ -432,12 +437,11 @@ const pointCode = /* wgsl */ `
       return sampleStar(particle, center, key, leaf / 4u, light, weight, corner, 0.0);
     }
 
-    // The four pockets of ionized gas share a direction across the stellar nursery.
+    // Leave bright clearing fronts for close-up detail and the distant view.
     let radius = birthRadii[particle];
     let association = scatter(key) * associationRadius(radius, age);
     let nursery = normalize(scatter(seed ^ 0x3f25c0b3u));
-    let offset = nursery * (f32(leaf) - 1.5) * 0.065 * size;
-    let region = association + offset;
+    let region = association + nursery * (f32(leaf) - 1.5) * 0.065 * size;
     let extent = max(radius, size);
     out.parent = vec4f(scatter(seed) + frequency * region / extent, 0.5 * frequency * size / extent);
     let view = frame.view * vec4f(center + region, 1.0);
@@ -451,16 +455,26 @@ const pointCode = /* wgsl */ `
     let pixels = wanted / frame.pixel;
     let resolved = nebulaDetail(pixels);
     let axis = normalize(nursery + 1.2 * scatter(key ^ 0x7b923d21u));
+    let shape = scatter(seed ^ 0x7cc391e9u) + 0.5;
+    let pocket = scatter(key ^ 0xc2cece59u);
     // The gas starts to glow before the stars inside it are fully exposed.
     out.clearing = vec4f(axis, age - 0.55 * clearingTime(key));
-    let width = cloudSpread(pixels, 1.0) * mix(1.0, 0.69 + 0.26 * roll(key, 0x6c8e9cf5u), resolved);
-    var projected = footprint(corner, axis, width, resolved * (0.61 + roll(key, 0x3f92511cu)));
-    out.cloud = vec4f(scatter(key), pixels);
-    // Stretch neighboring fronts along their association's motion.
+    // Give a nursery related fronts with distinct bends and a shared grain.
+    let reference = select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(axis.y) > 0.85);
+    let east = normalize(cross(axis, reference));
+    let angle = shape.x * 6.283185;
+    let grain = cos(angle) * east + sin(angle) * cross(axis, east);
     let drift = vec3f(drifts[at], drifts[at + 1u], drifts[at + 2u]);
-    let flow = drift * inverseSqrt(dot(drift, drift) + 0.00006);
-    let bend = out.cloud.y + 0.5;
-    out.front = vec4f(1.1 * flow, 0.36 + 1.4 * bend * bend);
+    let shear = drift - axis * dot(axis, drift);
+    let flow = shear * inverseSqrt(dot(shear, shear) + 0.00006);
+    let tangent = normalize(grain + 1.6 * dot(grain, flow) * flow);
+    out.front = vec4f(tangent, mix(-1.25, 1.65, shape.y) + 0.54 * pocket.x);
+    out.rimStyle = vec4f(mix(-0.18, 1.55, shape.z) + 0.44 * pocket.y,
+      clamp(shape.x + 0.28 * pocket.z, 0.0, 1.0), shape.z, nebulaShare(center + region));
+    let width = cloudSpread(pixels, 1.0) * mix(1.0, 0.69 + 0.26 * roll(key, 0x6c8e9cf5u), resolved);
+    let elongation = (0.44 + 0.82 * shape.y + 0.53 * (pocket.x + 0.5)) * resolved;
+    var projected = footprint(corner, tangent, width, elongation);
+    out.cloud = vec4f(scatter(key), pixels);
     // Expand the projected footprint only once the clearing front is fully resolved.
     let volume = smoothstep(195.0, 390.0, pixels);
     out.toCloud = vec4f((vec4f(view.xyz / nebulaRadius, 0.0) * frame.view).xyz, volume);
@@ -473,7 +487,11 @@ const pointCode = /* wgsl */ `
     }
     let placed = placeQuad(clip, projected.xy, wanted, layer.smallest);
     out.position = placed.position;
-    out.tint = tint * placed.kept / projected.z;
+    // One or two bright fronts dominate while the other pockets fill in the cloud.
+    let strength = array(1.86, 1.22, 0.63, 0.29);
+    let rank = (leaf + (seed >> 27u)) & 3u;
+    let light = mix(1.0, strength[rank], resolved * mix(0.48, 0.88, shape.x));
+    out.tint = tint * (light * placed.kept / projected.z);
     return out;
   }
 
@@ -616,6 +634,8 @@ const toneCode = /* wgsl */ `
   @group(1) @binding(6) var halo: texture_2d<f32>;
   @group(1) @binding(7) var field: texture_2d<f32>;
   @group(1) @binding(8) var sight: texture_3d<f32>;
+  @group(1) @binding(10) var nebulaBehind: texture_2d<f32>;
+  @group(1) @binding(11) var nebulaFront: texture_2d<f32>;
   ${densityColorCode}
 
   // The fraction of light that escapes a mixture of emitters and absorbers. Near zero,
@@ -701,8 +721,13 @@ const toneCode = /* wgsl */ `
     }
     let foreground = textureLoad(front, vec2i(position.xy), 0);
     let cover = min(1.0, foreground.a);
-    let distant = glow + stars + textureLoad(behind, vec2i(bent.xy), 0).rgb * bent.z;
-    let light = distant * (1.0 - cover) + foreground.rgb;
+    var distant = glow + stars + textureLoad(behind, vec2i(bent.xy), 0).rgb * bent.z;
+    var nearby = foreground.rgb;
+    if (frame.nebulaVolume > 0.0) {
+      distant += textureSampleLevel(nebulaBehind, linear, bent.xy / frame.viewport, 0.0).rgb * bent.z;
+      nearby += textureSampleLevel(nebulaFront, linear, position.xy / frame.viewport, 0.0).rgb;
+    }
+    let light = distant * (1.0 - cover) + nearby;
     let color = encode(aces(light * frame.exposure));
     // Fewer steps of brightness the brighter the gas, from smooth in the dark to a handful in the
     // light. Stars and glows stay solid, so only pixels whose light is mostly gas step. Only the
@@ -767,7 +792,7 @@ export async function createRenderer(canvas: HTMLCanvasElement | OffscreenCanvas
   const target = { format: 'rgba16float', blend: additive } as const;
 
   // The uniform struct ends on a 16 byte boundary
-  const frameData = new Float32Array(84);
+  const frameData = new Float32Array(88);
   const frameBuffer = device.createBuffer({
     size: frameData.byteLength,
     usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
@@ -968,7 +993,11 @@ export async function createRenderer(canvas: HTMLCanvasElement | OffscreenCanvas
             { binding: 6, visibility: GPUShaderStage.FRAGMENT, texture: {} },
             { binding: 7, visibility: GPUShaderStage.FRAGMENT, texture: {} },
             { binding: 8, visibility: GPUShaderStage.FRAGMENT, texture: { viewDimension: '3d' } },
-            { binding: 9, visibility: GPUShaderStage.FRAGMENT, texture: {} },
+            ...[9, 10, 11].map((binding) => ({
+              binding,
+              visibility: GPUShaderStage.FRAGMENT,
+              texture: {},
+            })),
           ],
         }),
       ],
@@ -1020,7 +1049,14 @@ export async function createRenderer(canvas: HTMLCanvasElement | OffscreenCanvas
   const densityPipeline = darkPipeline('density');
 
   // Keep views and attachments for the life of the textures.
-  function createTargets(width: number, height: number, columns: number, rows: number) {
+  function createTargets(
+    width: number,
+    height: number,
+    columns: number,
+    rows: number,
+    nebulaWidth: number,
+    nebulaHeight: number
+  ) {
     const textures: GPUTexture[] = [];
     function createTexture(
       w: number,
@@ -1038,6 +1074,9 @@ export async function createRenderer(canvas: HTMLCanvasElement | OffscreenCanvas
       return texture;
     }
     const points = Array.from({ length: 2 }, () => createTexture(width, height).createView());
+    const nebulaLight = Array.from({ length: 2 }, () =>
+      createTexture(nebulaWidth, nebulaHeight).createView()
+    );
     // One field sample per three star blocks.
     const field = createTexture(Math.ceil(columns / 3), Math.ceil(rows / 3)).createView();
     const halo = createTexture(columns, rows).createView();
@@ -1080,6 +1119,7 @@ export async function createRenderer(canvas: HTMLCanvasElement | OffscreenCanvas
         },
       })),
       pointPass: { colorAttachments: points.map(attachment) },
+      nebulaPass: { colorAttachments: nebulaLight.map(attachment) },
       fieldPass: { colorAttachments: [attachment(field)] },
       darkPasses: [
         { pipeline: countPipeline, pass: { colorAttachments: [attachment(counts)] } },
@@ -1097,12 +1137,18 @@ export async function createRenderer(canvas: HTMLCanvasElement | OffscreenCanvas
       }),
       group: device.createBindGroup({
         layout: tonePipeline.getBindGroupLayout(1),
-        entries: [...points, behind, front, linear, inflow, halo, field, interior.rays, density].map(
-          (resource, binding) => ({
-            binding,
-            resource,
-          })
-        ),
+        entries: [
+          ...points,
+          behind,
+          front,
+          linear,
+          inflow,
+          halo,
+          field,
+          interior.rays,
+          density,
+          ...nebulaLight,
+        ].map((resource, binding) => ({ binding, resource })),
       }),
       destroy() {
         for (const texture of textures) texture.destroy();
@@ -1119,6 +1165,24 @@ export async function createRenderer(canvas: HTMLCanvasElement | OffscreenCanvas
     mipmapFilter: 'linear',
   });
   const dustTextures = createDustTextures(device);
+  const nebulaVolume = createNebulaVolume(device, frameCode, {
+    frame: frameBuffer,
+    stars: nebulae,
+    flow: flow.createView(),
+    clouds: dustTextures.clouds,
+    repeating,
+    linear,
+  });
+  const nebulaModule = device.createShaderModule({
+    code: frameCode + dustCode + nebulaBoundsCode + nebulaRayCode,
+  });
+  const nebulaPipeline = device.createRenderPipeline({
+    layout: device.createPipelineLayout({
+      bindGroupLayouts: [frameLayout, nebulaVolume.layout, pointPipeline.getBindGroupLayout(2)],
+    }),
+    vertex: { module: nebulaModule, entryPoint: 'nebulaScreen' },
+    fragment: { module: nebulaModule, entryPoint: 'marchNebula', targets: [target, target] },
+  });
   const gasColumns = createColumns(MAX_GAS_COUNT, 'gas');
   const interior = createInterior(device, frameCode, {
     frame: frameBuffer,
@@ -1167,6 +1231,8 @@ export async function createRenderer(canvas: HTMLCanvasElement | OffscreenCanvas
     frameGroup,
     frameData,
     pointPipeline,
+    nebulaVolume,
+    nebulaPipeline,
     dotPipeline: darkPipeline('dot'),
     shading,
     // How bright what shines typically is per area, as last metered, for the exposure
@@ -1229,6 +1295,7 @@ export async function createRenderer(canvas: HTMLCanvasElement | OffscreenCanvas
     uploadVolume: (field: Float32Array, positions?: Float32Array, ages?: Float32Array) => {
       haloTime = undefined;
       interior.invalidate();
+      nebulaVolume.invalidate();
       let start = 0;
       for (const texture of [flow, incident]) {
         flowData.set(field.subarray(start, start + flowData.length));
@@ -1392,6 +1459,17 @@ export function draw(renderer: Renderer, camera: Camera) {
   // Three mip levels need at least four texels even during a resize.
   const columns = Math.max(4, Math.ceil(renderer.cssWidth / 2));
   const rows = Math.max(4, Math.ceil(renderer.cssHeight / 2));
+  // The broad volume is ray-traced below page resolution. The clearing fronts stay sharp.
+  const nebulaScale = Math.min(1, 384 / Math.max(columns, rows));
+  const nebulaWidth = Math.ceil(columns * nebulaScale);
+  const nebulaHeight = Math.ceil(rows * nebulaScale);
+  const localNebula =
+    layers.nebulae.visible && layers.nebulae.count
+      ? Math.max(0, Math.min(1, (6 - distance) / 3))
+      : 0;
+  frameData[84] = localNebula * localNebula * (3 - 2 * localNebula);
+  frameData[86] = nebulaWidth;
+  frameData[87] = nebulaHeight;
   // Near the disk the finest halo cells (1/18 kpc) span at least eight
   // page pixels. Two rays across a cell still resolve the halo.
   const cellPixels = frameData[34] / (18 * distance * frameData[36]);
@@ -1414,11 +1492,26 @@ export function draw(renderer: Renderer, camera: Camera) {
     light.rows !== rows
   ) {
     light?.destroy();
-    light = renderer.light = renderer.createTargets(canvas.width, canvas.height, columns, rows);
+    light = renderer.light = renderer.createTargets(
+      canvas.width,
+      canvas.height,
+      columns,
+      rows,
+      nebulaWidth,
+      nebulaHeight
+    );
   }
 
   const encoder = device.createCommandEncoder();
   renderer.shading.shade(encoder, layers.gas.count, layers.stars.count);
+  if (localNebula > 0) {
+    renderer.nebulaVolume.update(
+      encoder,
+      layers.nebulae.count,
+      frameData.subarray(60, 63),
+      frameData[57]
+    );
+  }
   if (localGas > 0) renderer.drawInterior(encoder, layers.gas.count + layers.stars.count);
   for (const { pipeline, pass } of light.gasPasses) {
     const gas = encoder.beginRenderPass(pass);
@@ -1430,6 +1523,16 @@ export function draw(renderer: Renderer, camera: Camera) {
       gas.draw(4, layers.gas.count);
     }
     gas.end();
+  }
+
+  if (localNebula > 0) {
+    const nebula = encoder.beginRenderPass(light.nebulaPass);
+    nebula.setPipeline(renderer.nebulaPipeline);
+    nebula.setBindGroup(0, renderer.frameGroup);
+    nebula.setBindGroup(1, renderer.nebulaVolume.group);
+    nebula.setBindGroup(2, light.dustGroup);
+    nebula.draw(3);
+    nebula.end();
   }
 
   if (frameData[68] > 0) {
