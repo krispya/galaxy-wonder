@@ -7,12 +7,12 @@ import {
   type Metric,
 } from '../measurements/metrics';
 import { viewGuide } from './guide';
-import { maxHoles, speeds } from './limits';
+import { holeParts, maxHoles, maxTourStops, speeds, tourStops } from './limits';
 
 const coordinate = z.number().min(-2000).max(2000);
 const holeId = z.int().positive();
 
-export const action = z.discriminatedUnion('action', [
+const edit = z.discriminatedUnion('action', [
   z.strictObject({
     action: z.literal('setSpeed'),
     speed: z.literal(speeds).describe('Myr per second. Zero pauses the clock.'),
@@ -39,6 +39,113 @@ export const action = z.discriminatedUnion('action', [
       .optional()
       .describe('True starts at rest relative to the host. Defaults to orbit.'),
   }),
+]);
+
+const setView = z
+  .strictObject({
+    action: z.literal('setView'),
+    target: z
+      .enum(['halo', 'galaxy', 'gas'])
+      .optional()
+      .describe(
+        'Center on the primary and frame 90% of the mass with a margin. Halo shows dark matter. Galaxy frames stars, falling back to gas. Galaxy and gas hide dark matter.'
+      ),
+    spanKpc: z
+      .number()
+      .positive()
+      .optional()
+      .describe(
+        'Ease to this many kpc across the shorter screen dimension at the focus. Overrides automatic framing.'
+      ),
+    darkMatterVisible: z
+      .boolean()
+      .optional()
+      .describe(
+        'Show or hide dark matter without changing particles. Overrides the target default.'
+      ),
+    tiltDegrees: z
+      .number()
+      .min(0)
+      .max(90)
+      .optional()
+      .describe('Turn to view the initial disk face-on (0) through edge-on (90).'),
+    highlight: z
+      .literal(true)
+      .optional()
+      .describe('Ring what the target frames, in place of any earlier rings and labels.'),
+    label: z
+      .string()
+      .trim()
+      .min(1)
+      .max(80)
+      .optional()
+      .describe('Words to show on that ring instead of its name.'),
+    caption: z
+      .string()
+      .trim()
+      .min(1)
+      .max(280)
+      .optional()
+      .describe('A sentence or two of your own to show on a card over the view.'),
+  })
+  .refine(
+    ({ target, spanKpc, darkMatterVisible, tiltDegrees }) =>
+      [target, spanKpc, darkMatterVisible, tiltDegrees].some((value) => value !== undefined),
+    { message: 'Specify target, spanKpc, darkMatterVisible or tiltDegrees.' }
+  )
+  .refine(({ target, highlight }) => target || !highlight, {
+    message: 'Name a target to highlight.',
+  })
+  .refine(({ highlight, label }) => highlight || label === undefined, {
+    message: 'A label needs highlight=true.',
+  });
+
+const highlight = z
+  .strictObject({
+    action: z.literal('highlight'),
+    target: z
+      .enum(['stars', 'gas', 'darkMatter', 'blackHole', 'anatomy', ...holeParts, 'none'])
+      .describe(
+        'Label something on the user’s screen. Stars, gas and dark matter are ringed at the radius holding 90% of their mass. Anatomy labels every part of a black hole and zooms in on it. The names after it label one part. After anatomy, naming one part leaves only that label. None removes all rings and labels.'
+      ),
+    id: holeId.optional().describe('Black hole ID. Defaults to the primary, 1.'),
+    radiusKpc: z
+      .number()
+      .positive()
+      .max(1000)
+      .optional()
+      .describe('Ring this radius instead.'),
+    label: z
+      .string()
+      .trim()
+      .min(1)
+      .max(80)
+      .optional()
+      .describe('Words to show there instead of its name.'),
+    caption: z
+      .string()
+      .trim()
+      .min(1)
+      .max(280)
+      .optional()
+      .describe('A sentence or two of your own to show on a card over the view.'),
+  })
+  .refine(
+    ({ target, id }) =>
+      id === undefined || !['stars', 'gas', 'darkMatter', 'none'].includes(target),
+    { message: 'Only a black hole has an ID.' }
+  )
+  .refine(
+    ({ target, radiusKpc }) =>
+      radiusKpc === undefined || ['stars', 'gas', 'darkMatter', 'blackHole'].includes(target),
+    { message: 'Only a ring has a radius.' }
+  )
+  .refine(({ target, label }) => label === undefined || !['anatomy', 'none'].includes(target), {
+    message: 'Label one part at a time.',
+  });
+
+/** What moves the camera or draws on the screen. The galaxy itself stays as it is. */
+export const show = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('focus'), id: holeId }),
   z.strictObject({
     action: z.literal('zoomTo'),
@@ -48,35 +155,63 @@ export const action = z.discriminatedUnion('action', [
       .max(1)
       .describe('Ease to a logarithmic zoom from 0 (wide) to 1 (close).'),
   }),
+  setView,
+  highlight,
+  z.strictObject({
+    action: z.literal('startTour'),
+    stops: z
+      .array(
+        z
+          .strictObject({
+            title: z.string().trim().min(1).max(60).describe('Heads the card at this stop.'),
+            view: z
+              .discriminatedUnion('action', [setView, highlight])
+              .describe('What to show there, with your words for the card as its caption.'),
+          })
+          .refine(({ view }) => view.caption, { message: 'Every stop needs a caption.' })
+          .refine(({ view }) => view.target !== 'none', { message: 'Every stop shows something.' })
+      )
+      .min(1)
+      .max(maxTourStops)
+      .optional()
+      .describe(
+        'Build these from the conversation: where the user wants to go, in an order that tells a story, in words that suit them. Three to six is plenty. Omit them for the standard tour, which has six stops and captions with live numbers.'
+      ),
+  }),
   z
     .strictObject({
-      action: z.literal('setView'),
-      target: z
-        .enum(['halo', 'galaxy', 'gas'])
-        .optional()
+      action: z.literal('tour'),
+      stop: z
+        .union([z.int().min(1), z.enum(['next', 'back', 'end', ...tourStops])], {
+          error: 'Use next, back, end, a number or one of ' + tourStops.join(', ') + '.',
+        })
         .describe(
-          'Center on the primary and frame 90% of the mass with a margin. Halo shows dark matter. Galaxy frames stars, falling back to gas. Galaxy and gas hide dark matter.'
+          'A name leads a tour one ready-made stop at a time, in whatever order you choose. A number, next, back or end moves the tour in progress. The user can also move it with buttons on screen.'
         ),
-      spanKpc: z
-        .number()
-        .positive()
+      caption: z
+        .string()
+        .trim()
+        .min(1)
+        .max(280)
+        .optional()
+        .describe('Your own words for this stop instead of its usual caption.'),
+      after: z
+        .int()
+        .min(1)
         .optional()
         .describe(
-          'Ease to this many kpc across the shorter screen dimension at the focus. Overrides automatic framing.'
-        ),
-      darkMatterVisible: z
-        .boolean()
-        .optional()
-        .describe(
-          'Show or hide dark matter without changing particles. Overrides the target default.'
+          'With next, the number of the stop the user last heard about. If they have gone further with the buttons on screen, next follows them.'
         ),
     })
-    .refine(
-      ({ target, spanKpc, darkMatterVisible }) =>
-        target !== undefined || spanKpc !== undefined || darkMatterVisible !== undefined,
-      { message: 'Specify target, spanKpc or darkMatterVisible.' }
-    ),
+    .refine(({ stop, after }) => stop === 'next' || after === undefined, {
+      message: 'Use after with next.',
+    })
+    .refine(({ stop, caption }) => stop !== 'end' || caption === undefined, {
+      message: 'The end has no caption.',
+    }),
 ]);
+
+export const action = z.discriminatedUnion('action', [...edit.options, ...show.options]);
 
 export const query = z.enum(['state', 'black-holes', 'camera']);
 const metric = z.enum(Object.keys(metricUnits) as Metric[]);
@@ -126,7 +261,12 @@ export const capabilities = {
     zoomTo:
       'Logarithmic distance from 0 (wide) to 1 (close). camera.zoomLevel updates immediately. camera.rendered.zoomLevel follows during motion.',
     setView:
-      'Supply target, spanKpc or darkMatterVisible, or combine them. A span alone keeps the current focus. See camera.minSpanKpc and camera.maxSpanKpc for the current screen.',
+      'Supply target, spanKpc, darkMatterVisible or tiltDegrees, or combine them. Add highlight to ring the target in the same move. A span alone keeps the current focus. See camera.minSpanKpc and camera.maxSpanKpc for the current screen.',
+    highlight:
+      'Zooms out if a ring would not fit, zooms in for the parts of a black hole, and shows dark matter when ringing it. camera.highlights lists what is labelled. Tabs without camera.highlights cannot draw them.',
+    startTour:
+      'Build stops from what the user wants to see, or omit them for the standard tour. It starts at stop 1. Each stop clears the last one, so give each its whole view. Captions stay as written while the galaxy changes, so leave exact numbers to your own messages.',
+    tour: 'Take one stop per message and wait for the user, since each stop changes the screen at once. camera.tour gives the place. Any other view pauses the tour.',
   },
   measurements: {
     cursor: 'Use this sample ID as after to poll for measurements since this state.',
@@ -139,12 +279,16 @@ export const capabilities = {
     blackHoleMass: 'Sum of all black hole masses, in solar masses.',
     blackHoleAccretionRate: 'Combined accretion rate across all black holes, in solar masses/Myr.',
     halfMassRadius: 'Stellar half-mass radius.',
+    stellarThickness:
+      'Typical height of the stars above the disk divided by their radius in it. About 0.1 is a thin disk and 0.71 is a perfect ball. Null without stars, and noisy with fewer than a few hundred star particles.',
+    gasThickness:
+      'The same comparison for all the gas, along the axis of the initial disk. A round halo of gas reads about 0.7, even when cold gas inside it has settled into a disk. Null without gas.',
     stellarRadius90: 'Radius enclosing 90% of stellar mass.',
     gasRadius90: 'Radius enclosing 90% of gas mass.',
     darkMatterRadius90: 'Radius enclosing 90% of dark matter mass, even when hidden.',
     initialVirialRadius: 'Fixed initial halo radius at 200 times the critical density.',
     radii:
-      'Three-dimensional kpc about the primary. Live radii use logarithmic shells. Zero means empty or unresolved.',
+      'Three-dimensional kpc about the primary. Live radii step by about 1%, so two that match may still differ slightly and a slow change can look like none. Zero means empty or unresolved.',
   },
   stellarFeedback: {
     sinceStart: 'Cumulative counts and deposited masses through the latest physics step.',
@@ -163,6 +307,8 @@ export const capabilities = {
       'Net change in the galaxy-wide gas metal mass fraction per Myr. Includes enrichment and changes to the gas inventory. Null when either sample has no gas.',
   },
   camera: {
+    diskInclination:
+      'Degrees between the view and the axis of the focused black hole’s accretion disk. At 0 it is face-on. Toward 90 the far side arches over the shadow and one side is much brighter.',
     flashes:
       'Counts active core-collapse bursts and black hole outbursts whose centers project inside the camera frame before lensing and obscuration. Null when the tab is hidden.',
   },

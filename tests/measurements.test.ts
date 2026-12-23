@@ -4,6 +4,7 @@ import { BlackHole } from '../src/black-holes/traits';
 import { Acceleration, Mass, Position, Velocity } from '../src/bodies/traits';
 import { measureGalaxy } from '../src/measurements/systems';
 import { Measurements } from '../src/measurements/traits';
+import { Gas } from '../src/gas/traits';
 import { Star } from '../src/stars/traits';
 import { Time } from '../src/time/traits';
 import { createWorld } from '../src/world';
@@ -26,10 +27,42 @@ await test('rotation sets how fast the stars orbit against the circular speed', 
     );
   }
   measureGalaxy(world);
-  const { rotation, halfMassRadius, starCount } = world.get(Measurements)!;
+  const { rotation, halfMassRadius, starCount, stellarThickness } = world.get(Measurements)!;
   assert.ok(Math.abs(rotation - 0.8) < 1e-9);
+  assert.ok(stellarThickness < 1e-9);
   assert.ok(Math.abs(halfMassRadius - 2) < 0.02);
   assert.equal(starCount, 8);
+});
+
+await test('thickness tells a thin disk from a round ball of stars', (t) => {
+  for (const [flatten, low, high] of [
+    [0.1, 0.05, 0.1],
+    [1, 0.6, 1.1],
+  ]) {
+    const world = createWorld();
+    t.after(() => world.destroy());
+    // Spread stars evenly over spheres, then squash them toward the plane they orbit in.
+    for (let i = 0; i < 600; i++) {
+      const height = 1 - (2 * (i + 0.5)) / 600;
+      const across = Math.sqrt(1 - height * height);
+      const angle = i * 2.399963;
+      const r = 1 + (i % 3);
+      const x = r * across * Math.cos(angle);
+      const z = r * across * Math.sin(angle);
+      world.spawn(
+        Star,
+        Mass({ value: 1 }),
+        Position({ x, y: r * flatten * height, z }),
+        Velocity({ x: z, z: -x }),
+        Acceleration({ x: -x, z: -z })
+      );
+      world.spawn(Gas, Mass({ value: 1 }), Position({ x, y: r * flatten * height, z }));
+    }
+    measureGalaxy(world);
+    const { stellarThickness, gasThickness } = world.get(Measurements)!;
+    assert.ok(stellarThickness > low && stellarThickness < high, String(stellarThickness));
+    assert.ok(Math.abs(gasThickness - flatten / Math.SQRT2) < 0.01, String(gasThickness));
+  }
 });
 
 await test('rotation stays the same when the galaxy drifts', (t) => {

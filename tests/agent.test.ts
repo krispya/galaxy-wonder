@@ -3,8 +3,10 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { isDeepStrictEqual } from 'node:util';
 import { maxHoles } from '../src/agent/limits';
+import { facts, legend, stage } from '../src/agent/describe';
+import { address, links, readAddress, reply } from '../src/agent/links';
 import { editGalaxy, observeMetrics, observeSession } from '../src/agent/observe';
-import { capabilities, command } from '../src/agent/protocol';
+import { capabilities, type Command, command, show } from '../src/agent/protocol';
 import { relayOrigin } from '../src/agent/relay';
 import { BlackHole } from '../src/black-holes/traits';
 import { Acceleration, Mass, Position, Velocity } from '../src/bodies/traits';
@@ -72,9 +74,11 @@ test('ChatGPT asks for a fresh reading from the exact session selected by the cl
     assert.equal(gpt.origin, 'https://chatgpt.com');
     assert.equal(gpt.searchParams.get('prompt'), prompt);
     assert.equal(prompt.split('\n')[1], link);
-    assert.match(prompt, /read.*SKILL\.md/i);
+    // Every page a chat opens before it can answer costs the user several seconds.
+    assert.doesNotMatch(prompt, /SKILL/);
+    assert.match(prompt, /every message, even just “next”, by opening one link/);
     assert.match(prompt, /elapsed time.*gas mass/);
-    assert.match(prompt, /only make changes I request/i);
+    assert.match(prompt, /only change the simulation itself when I ask/i);
     assert.doesNotMatch(prompt, /snapshot|window\.galaxy|setView|zoomTo|\{.*\}/i);
     const claude = new URL(chatLink('claude', prompt));
     assert.equal(claude.searchParams.get('q'), prompt);
@@ -91,8 +95,9 @@ test('the session guide and portable skill give executable, view-only recipes', 
   for (const example of Object.values(capabilities.viewGuide.examples)) {
     assert.ok(recipes.some((recipe) => isDeepStrictEqual(recipe, example)));
   }
-  for (const recipe of recipes)
-    assert.ok(typeof recipe === 'object' && 'action' in recipe && recipe.action === 'setView');
+  const examples = Array.from(skill.matchAll(/```json\n(.*?)```/gs), ([, json]) => JSON.parse(json));
+  assert.ok(examples.some(({ action }) => action === 'startTour'));
+  for (const recipe of [...recipes, ...examples]) assert.ok(show.safeParse(recipe).success);
   assert.deepEqual(capabilities.viewGuide.examples.showDarkMatterHalo, {
     action: 'setView',
     target: 'halo',
@@ -170,6 +175,305 @@ test('the agent accepts only known commands in simulation units', () => {
     { action: 'setView', spanKpc: 10, level: 1 },
   ])
     assert.equal(command.safeParse(input).success, false);
+});
+
+function open(end: string) {
+  const url = new URL('https://relay.example/' + end);
+  return readAddress(url.pathname.slice(1), url.searchParams);
+}
+
+test('every command survives the trip through an address, under the same rules as a POST', () => {
+  for (const value of [
+    'state',
+    { query: 'metrics', fields: ['gasMass', 'formationRate'], after: 0 },
+    { action: 'setSpeed', speed: 0.25 },
+    { action: 'setParticles', gas: 0, darkMatter: 80000 },
+    { action: 'spawnBlackHole', offset: [-2, 0, 1.5], mass: 1e6, around: 1, infall: false },
+    { action: 'focus', id: 2 },
+    { action: 'zoomTo', level: 1 },
+    { action: 'setView', target: 'galaxy', spanKpc: 1e-7, darkMatterVisible: true, tiltDegrees: 90 },
+    { action: 'setView', target: 'halo', highlight: true, label: 'Dark matter, unseen' },
+    { action: 'setView', target: 'gas', caption: 'Where stars come from: gas & gravity' },
+    { action: 'setView', target: 'gas', caption: '2026' },
+    { action: 'tour', stop: 'next' },
+    { action: 'tour', stop: 'next', after: 2 },
+    { action: 'tour', stop: 'photonRing', caption: 'Light that went around' },
+    { action: 'tour', stop: 6, caption: 'Light from behind' },
+    { action: 'startTour' },
+    {
+      action: 'startTour',
+      stops: [
+        { title: '1', view: { action: 'setView', target: 'gas', caption: 'Gas & dust, 100% real' } },
+        { title: 'Où?', view: { action: 'highlight', target: 'shadow', id: 1, caption: '“Here”' } },
+      ],
+    },
+    { action: 'highlight', target: 'blackHole', id: 2 },
+    { action: 'highlight', target: 'stars', label: '90% of stars, about 5 kpc & growing' },
+    { action: 'highlight', target: 'gas', label: '42' },
+  ] as Command[])
+    assert.deepEqual(open(address(value)), { command: value });
+  for (const end of [
+    'eval',
+    'setSpeed',
+    'setSpeed?speed=',
+    'setSpeed?speed=999',
+    'setSpeed?speed=1&speed=2',
+    'setSpeed?speed=1&action=focus',
+    'setView?target=halo&extra=1',
+    'spawnBlackHole?mass=1000000&offset=1,,0',
+    'spawnBlackHole?mass=1000000&offset=0,0,0',
+    'metrics?fields=due',
+    'setView?spanKpc=5&highlight=true',
+    'setView?target=gas&label=No%20ring',
+    'tour',
+    'tour?stop=pluto',
+    'tour?stop=0',
+    'tour?stop=back&after=2',
+    'startTour?stops=',
+    'startTour?stops=[]',
+    'startTour?stops=[{"title":"No view"}]',
+    'startTour?stops=[{"title":"No words","view":{"action":"setView","target":"gas"}}]',
+    'startTour?stops=[{"title":"Nothing","view":{"action":"highlight","target":"none","caption":"?"}}]',
+    'startTour?stops=[{"title":"An edit","view":{"action":"setSpeed","speed":0,"caption":"Stop"}}]',
+    'tour?stop=end&caption=Bye',
+    'highlight?target=stars&id=2',
+    'highlight?target=gas&label=' + 'x'.repeat(81),
+  ])
+    assert.ok(open(end).error, end);
+  assert.match(open('setSpeed?speed=999').error!, /^speed: /);
+  assert.match(open('setView').error!, /tiltDegrees/);
+});
+
+test('every listed address works, and tabs are only offered what they can draw', () => {
+  const base = 'https://relay.example/s/0123456789abcdef';
+  const camera = {
+    focusId: 1,
+    spanKpc: 30,
+    minSpanKpc: 1e-12,
+    maxSpanKpc: 1800,
+    darkMatterVisible: true,
+  };
+  const seen = {
+    speed: 1,
+    measurements: { gasCount: 40000, darkMatterCount: 40000 },
+    blackHoles: [
+      { id: 1, mass: 1e6, gravitationalRadius: 5e-11 },
+      { id: 2, mass: 1e6, gravitationalRadius: 5e-11 },
+    ],
+  };
+  const old = links(base, { ...seen, camera });
+  assert.doesNotMatch(JSON.stringify(old), /highlight|tilt/);
+  const next = links(base, { ...seen, camera: { ...camera, tiltDegrees: 69, highlights: [] } });
+  for (const link of Object.values({ ...old, ...next, ...links(base) })) {
+    assert.ok(link.startsWith(base + '/do/'));
+    const url = new URL(link);
+    assert.ok(readAddress(url.pathname.split('/').at(-1)!, url.searchParams).command, link);
+  }
+  assert.ok(next['Hide dark matter without moving']);
+  assert.ok(next['Center on black hole 2'] && !next['Center on black hole 1']);
+  assert.ok(next['Pause'] && next['Speed up to 5 Myr per second'] && !next['Run at 1 Myr per second']);
+  assert.ok(links(base, { ...seen, speed: 0 })['Run at 1 Myr per second']);
+  assert.ok(!next['Remove all rings and labels']);
+  // Nothing has formed yet, so there is nothing to ring but the black holes.
+  assert.ok(!next['Add a ring around the stars'] && next['Mark where black hole 1 is']);
+  const measured = { ...seen.measurements, stellarRadius90: 5 };
+  const grown = links(base, { measurements: measured, camera: { ...camera, highlights: [] } });
+  assert.ok(grown['Add a ring around the stars'] && !grown['Add a ring around the gas']);
+});
+
+test('one short reply is enough to answer with', () => {
+  const base = 'https://galaxy-wonder-relay-test.galaxy-wonder.workers.dev/s/0123456789abcdef';
+  const seen = {
+    elapsed: 104.43359375,
+    speed: 1,
+    measurements: {
+      gasCount: 39914,
+      darkMatterCount: 40000,
+      starCount: 85,
+      gasMass: 157139750826.0306,
+      hotGasMass: 3377032197.000321,
+      metallicity: 0.00001298687718302702,
+      stellarMass: 280555350.94029695,
+      meanStellarAgeMyr: 18.707526560384427,
+      formationRate: 11519884.89730202,
+      darkMatterMass: 842575758217.4557,
+      blackHoleMass: 170641.76238816744,
+      stellarRadius90: 0.9542373206359396,
+      gasRadius90: 164.67035487372974,
+      darkMatterRadius90: 166.3353696211041,
+      stellarThickness: 0.33097004003718655,
+      gasThickness: 0.7,
+    },
+    stellarFeedback: { recent: { supernovaePerMyr: 101661.49661495454 } },
+    blackHoles: [
+      {
+        id: 1,
+        mass: 170692.268,
+        gravitationalRadius: 8.168335e-12,
+        eddingtonRatio: 0.0631416,
+        nuclearMass: 9683412.77,
+      },
+    ],
+    camera: {
+      focusId: 1,
+      spanKpc: 30,
+      minSpanKpc: 1e-12,
+      maxSpanKpc: 1800,
+      darkMatterVisible: false,
+      tabVisible: true,
+      tiltDegrees: 90,
+      highlights: [{ target: 'stars', label: 'my stars' }],
+    },
+  };
+  const said = facts(seen).join('\n');
+  for (const fact of [
+    /104 million years \(104\.4 Myr\)/,
+    /157 billion suns/,
+    /165 kpc \(537 thousand light-years\)/,
+    /281 million suns/,
+    /thick, puffy disk \(thickness 0\.33, where a pancake is under 0\.2 and a perfect ball is 0\.71\)/,
+    /forms a round ball/,
+    /still settling/,
+    /11\.5 suns per year/,
+    /one supernova every 9\.84 years/,
+    /5\.35 times everything else combined and 84% of all the mass/,
+    /171 thousand suns.*1\.01 million km across.*2\.62 million km across, 1\.88 times the width of the Sun/,
+    /6\.3% of the Eddington limit/,
+    /its nucleus, add up to 9\.68 million suns/,
+    /Stage: the first stars\./,
+  ])
+    assert.match(said, fact);
+  // No number should need rounding before it reaches the user.
+  assert.doesNotMatch(said, /\d\.\d{5,}|e[+-]\d|NaN|undefined|null/);
+
+  const shown = reply(base, seen, true);
+  assert.match(shown.done!, /on the user’s screen/);
+  assert.equal(Object.keys(shown)[0], 'done');
+  assert.match(shown.onScreen!.join(' '), /my stars \(gold\)/);
+  assert.ok(JSON.stringify(shown).length < 6500, String(JSON.stringify(shown).length));
+  // The likeliest questions each take one address.
+  for (const name of [
+    'Show whether the galaxy is flat or round, edge-on',
+    'Show the dark matter halo',
+    'Zoom in on black hole 1 and label its parts',
+  ] as const)
+    assert.match(shown.next[name], /highlight/);
+
+  const near = { ...seen, camera: { ...seen.camera, spanKpc: 4e-10 } };
+  assert.match(legend(near)!.join(' '), /Well fed/);
+  const starved = [{ ...seen.blackHoles[0], eddingtonRatio: 0.001 }];
+  assert.match(legend({ ...near, blackHoles: starved })!.join(' '), /Starved/);
+  assert.ok(shown.next['Zoom in and point to the arch of light over the black hole']);
+  assert.ok(links(base, near)['Point to the arch of light over the black hole']);
+
+  // A tour moves one stop per message, since each link changes the screen at once.
+  const stops = ['The halo', 'The gas', 'The stars'];
+  const touring = (number: number, caption?: string) =>
+    reply(
+      base,
+      { ...seen, camera: { ...seen.camera, tour: { title: stops[number - 1], number, stops, caption } } },
+      true
+    );
+  assert.equal(shown.next['Start the standard tour'], undefined);
+  const connected = reply(base, { ...seen, camera: { ...seen.camera, tour: null } }, false);
+  assert.match(connected.next['Start the standard tour'], /startTour$/);
+  assert.match(connected.next['Open stop 2 of the standard tour, The gas'], /tour\?stop=next&after=1$/);
+  // The example an agent is told to copy has to work as it stands.
+  const [example] = connected.ifTheyWantATour!.join(' ').match(/startTour\?stops=.*?\}\}\]/)!;
+  assert.ok(open(example).command);
+  assert.equal(shown.ifTheyWantATour, undefined);
+  const first = touring(1, 'It is unseen.');
+  assert.match(
+    first.tour!.join(' '),
+    /stop 1 of 3, The halo.*It is unseen.*Say “open stop 2” to go on to “The gas”. Then wait/s
+  );
+  // A chat may reread this page after the user says next. It has to find the way on, not repeat.
+  assert.match(first.tour!.at(-1)!, /already told them.*open the link “Open stop 2/);
+  const on = Object.entries(first.next).filter(([name]) => name.startsWith('Open stop'));
+  assert.deepEqual(
+    on.map(([name, link]) => [name, link.split('/').at(-1)]),
+    [
+      ['Open stop 2 of the tour, The gas', 'tour?stop=next&after=1'],
+      ['Open stop 3 of the tour, The stars', 'tour?stop=next&after=2'],
+    ]
+  );
+  assert.ok(!first.next['Back one stop'] && first.next['End the tour']);
+  const final = touring(3, 'Look.');
+  assert.match(final.tour!.join(' '), /last stop/);
+  assert.ok(final.next['Back one stop'] && !/open stop/i.test(final.tour!.join(' ')));
+  assert.match(
+    touring(2).tour!.join(' '),
+    /paused at stop 2.*Say “open stop 3” to go on to “The stars”. When they say that, or just next, open the link “Open stop 3/
+  );
+  assert.doesNotMatch(touring(3).tour!.join(' '), /open stop/i);
+  // A chat that may only follow links picks each stop from the ones not shown yet.
+  assert.match(connected.next['Lead them to: The shadow'], /tour\?stop=shadow$/);
+  // A young galaxy has no stars or nucleus. Say so, say when, and offer nothing that shows them.
+  const starless = {
+    ...seen,
+    elapsed: 20,
+    speed: 5,
+    measurements: { ...seen.measurements, starCount: 0, stellarMass: 0, stellarRadius90: 0, formationRate: 0 },
+    blackHoles: [{ ...seen.blackHoles[0], nuclearMass: 0 }],
+    camera: { ...seen.camera, tour: null },
+  };
+  const young = reply(base, starless, false);
+  assert.match(young.facts.join(' '), /before the first stars.*near 50 million years, about 6 seconds from now/);
+  assert.match(young.facts.join(' '), /no nucleus of stars\./);
+  const offers = Object.keys(young.next);
+  assert.ok(offers.includes('Open stop 3 of the standard tour, Gas falling in'));
+  assert.ok(offers.includes('Lead them to: The black hole'));
+  for (const later of ['The stars', 'New stars', 'Seen from the side', 'Seen from above'])
+    assert.ok(!offers.some((name) => name.includes(later)), later);
+  const stageOf = (change: object, m: object = {}) =>
+    stage({ ...starless, ...change, measurements: { ...starless.measurements, ...m } })!;
+  assert.match(stageOf({ speed: 0.1 }), /about 5 minutes from now/);
+  assert.match(stageOf({ speed: 0 }), /once the clock runs again/);
+  assert.match(stageOf({ elapsed: 60 }), /should light up soon\.$/);
+  assert.match(stageOf({}, { gasMass: 0 }), /no gas to make them from/);
+  assert.match(
+    stageOf({}, { stellarMass: 3e9, starCount: 900, stellarThickness: 0.15, formationRate: 2e7 }),
+    /growing galaxy.*thin disk.*keep lighting up/
+  );
+  assert.equal(stage({ elapsed: 5, speed: 1 }), undefined);
+  const led = { title: 'The shadow', number: 2, stops: ['The gas', 'The shadow'], leading: true };
+  const leading = reply(base, { ...seen, camera: { ...seen.camera, tour: { ...led, caption: 'Dark.' } } }, true);
+  assert.match(leading.tour!.join(' '), /leading a tour.*stop 2, The shadow.*Dark.*offering the one stop/s);
+  assert.ok(leading.next['Lead them to: The ring of light']);
+  assert.ok(!leading.next['Lead them to: The gas'] && !leading.next['Lead them to: The shadow']);
+  // Say which stop to correct, counting as the user would.
+  const wordless = 'stops=[{"title":"A","view":{"action":"setView","target":"gas"}}]';
+  assert.match(readAddress('startTour', new URLSearchParams(wordless)).error!, /^Stop 1: .*caption/);
+
+  const away = reply(base, { ...seen, camera: { ...seen.camera, tabVisible: false } }, true);
+  assert.match(away.done!, /switch back/);
+  const wrong = reply(base, { ...seen, error: 'speed: Invalid' }, true);
+  assert.ok(wrong.howTo && !wrong.done && wrong.next['Pause']);
+  // A tab from an older deployment reports less. Say only what it knows.
+  assert.doesNotMatch(facts({ elapsed: 0, speed: 0, blackHoles: [] }).join(), /undefined|NaN/);
+  assert.match(facts({ elapsed: 0, speed: 0 }).join(), /Paused/);
+  // A camera reply leaves the speed out, which says nothing about the clock.
+  assert.doesNotMatch(facts({ elapsed: 58.7 }).join(), /Paused|Running/);
+});
+
+test('replies describe the picture for chats that cannot see it', () => {
+  const blackHoles = [{ id: 1, mass: 1e6, gravitationalRadius: 5e-11 }];
+  const camera = {
+    focusId: 1,
+    spanKpc: 30,
+    minSpanKpc: 1e-12,
+    maxSpanKpc: 1800,
+    darkMatterVisible: true,
+  };
+  assert.equal(legend({}), undefined);
+  const young = { gasCount: 1, darkMatterCount: 1, stellarMass: 0 };
+  assert.match(legend({ camera, measurements: young })!.join(' '), /no stars to see yet/);
+  assert.match(legend({ camera, blackHoles })!.join(' '), /star clusters.*dark matter, which/);
+  const hidden = { ...camera, darkMatterVisible: false };
+  assert.match(legend({ camera: hidden, blackHoles })!.join(' '), /Dark matter is hidden/);
+  const close = legend({ camera: { ...camera, spanKpc: 3e-9 }, blackHoles })!.join(' ');
+  assert.match(close, /shadow/);
+  assert.doesNotMatch(close, /star clusters/);
 });
 
 test('agents measure all three mass profiles about the primary even with the halo hidden', (t) => {

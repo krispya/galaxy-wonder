@@ -43,10 +43,18 @@ const measurementActions = createActions((world) => {
     let gasMetalMass = 0;
     let temperatureByMass = 0;
     let hotGasMass = 0;
+    // Height along the axis of the initial disk, against the radius around it.
+    let heights = 0;
+    let radii = 0;
     for (const [gas, mass, p, { count }, offset] of clouds.tables()) {
       for (let i = 0; i < count; i++) {
         const value = mass.value[i];
-        gasProfile.add(offset + i, p.x[i] - center.x, p.y[i] - center.y, p.z[i] - center.z, value);
+        const x = p.x[i] - center.x;
+        const y = p.y[i] - center.y;
+        const z = p.z[i] - center.z;
+        gasProfile.add(offset + i, x, y, z, value);
+        heights += value * y * y;
+        radii += value * (x * x + z * z);
         gasMass += value;
         gasMetalMass += gas.metals[i] * value;
         const density = gas.density[i];
@@ -70,6 +78,7 @@ const measurementActions = createActions((world) => {
       meanGasTemperatureK: gasMass ? temperatureByMass / gasMass : 0,
       hotGasMass,
       gasRadius90: gasProfile.radiusAt(0.9 * gasMass),
+      gasThickness: radii > 0 ? Math.sqrt(heights / radii) : 0,
     };
   }
 
@@ -133,14 +142,15 @@ const measurementActions = createActions((world) => {
       formationRate: elapsed ? formed / Math.min(10, elapsed) : 0,
       halfMassRadius,
       stellarRadius90: stellarProfile.radiusAt(0.9 * stellarMass),
-      rotation: measureRotation(center, bulk, halfMassRadius, sx / length, sy / length, sz / length),
+      ...measureDisk(center, bulk, halfMassRadius, sx / length, sy / length, sz / length),
     };
   }
 
   // How fast the stars from half to twice the half mass radius go around the axis, against the
   // circular speed there. A circular orbit's speed squared is its radius times the pull toward
   // the axis, and each star still holds the softened pull of every body from its last step.
-  function measureRotation(
+  // Thickness compares the same stars' typical height above the disk with their radius in it.
+  function measureDisk(
     center: Vector,
     bulk: Vector,
     halfMassRadius: number,
@@ -151,6 +161,8 @@ const measurementActions = createActions((world) => {
     let ringMass = 0;
     let around = 0;
     let circular = 0;
+    let heights = 0;
+    let radii = 0;
     for (const [mass, position, velocity, acceleration, { count }] of orbits.tables()) {
       for (let i = 0; i < count; i++) {
         const x = position.x[i] - center.x;
@@ -173,9 +185,14 @@ const measurementActions = createActions((world) => {
         ringMass += value;
         around += (value * turning) / radius;
         circular += value * (lift - pull);
+        heights += value * height * height;
+        radii += value * radius * radius;
       }
     }
-    return circular > 0 ? around / Math.sqrt(ringMass * circular) : 0;
+    return {
+      rotation: circular > 0 ? around / Math.sqrt(ringMass * circular) : 0,
+      stellarThickness: radii > 0 ? Math.sqrt(heights / radii) : 0,
+    };
   }
 
   return { measureGas, measureHalo, measureStars };
@@ -223,6 +240,8 @@ export function readMeasurements(world: World) {
     ...measurements,
     meanGasTemperatureK: measurements.gasMass ? measurements.meanGasTemperatureK : null,
     meanStellarAgeMyr: measurements.stellarMass ? measurements.meanStellarAgeMyr : null,
+    stellarThickness: measurements.stellarMass ? measurements.stellarThickness : null,
+    gasThickness: measurements.gasMass ? measurements.gasThickness : null,
   };
 }
 

@@ -1,4 +1,7 @@
 import { R, type World } from 'koota';
+import { BlackHole } from '../../../black-holes/traits';
+import { observeHighlights } from '../highlights';
+import { observeTour } from '../tour';
 import { Flash, WebGPURenderer } from '../traits';
 import { farthest, nearest, spanAt, viewPosition, zoomLevel } from './projection';
 import { CameraControls, OrbitCamera } from './traits';
@@ -25,10 +28,32 @@ function observeFlashes(world: World) {
   return counts;
 }
 
+/** How far the view leans from the axis of the focused disk, which rarely matches the galaxy's. */
+function diskInclination(world: World) {
+  const { focusId } = world.get(CameraControls)!;
+  const { view } = world.get(OrbitCamera)!;
+  let cosine: number | undefined;
+  world.query(R(BlackHole)).each(({ id, diskAxis }) => {
+    if (id === focusId)
+      cosine = view[2] * diskAxis.at(0) + view[6] * diskAxis.at(1) + view[10] * diskAxis.at(2);
+  });
+  if (cosine === undefined) return null;
+  return Math.round((Math.acos(Math.min(1, Math.abs(cosine))) * 180) / Math.PI);
+}
+
 export function observeCamera(world: World, hidden = false) {
-  const { focusId, zoom, placing } = world.get(CameraControls)!;
-  const { orbit, pan } = world.get(OrbitCamera)!;
-  const transitioning = !!zoom || pan.elapsed < 1 || (pan.id !== 0 && pan.id !== focusId);
+  const { focusId, zoom, placing, tilt, facing } = world.get(CameraControls)!;
+  const camera = world.get(OrbitCamera)!;
+  const { orbit, pan } = camera;
+  const tiltDegrees = tilt ?? camera.tilt;
+  const inclination = diskInclination(world);
+  // A shot that follows a disk trails its swing by a few degrees and never quite rests.
+  const turning =
+    facing !== undefined && inclination !== null
+      ? Math.abs(inclination - facing) > 8
+      : Math.abs(tiltDegrees - (orbit[2] * 180) / Math.PI) > 0.5;
+  const transitioning =
+    !!zoom || turning || pan.elapsed < 1 || (pan.id !== 0 && pan.id !== focusId);
   const aspect = aspectRatio(world);
   function scale(distance: number) {
     return { distance, zoomLevel: zoomLevel(distance), spanKpc: spanAt(distance, aspect) };
@@ -42,6 +67,10 @@ export function observeCamera(world: World, hidden = false) {
     rendered,
     theta: orbit[1],
     phi: orbit[2],
+    tiltDegrees: Number(tiltDegrees.toFixed(1)),
+    diskInclination: facing ?? inclination,
+    highlights: observeHighlights(world),
+    tour: observeTour(world),
     darkMatterVisible: world.get(WebGPURenderer)!.layers.darkMatter.visible,
     minSpanKpc: spanAt(nearest, aspect),
     maxSpanKpc: spanAt(farthest, aspect),
@@ -56,6 +85,6 @@ export function observeCamera(world: World, hidden = false) {
         ? 'View set. The animation waits for the tab to be visible. Ask the user to switch back to the same Galaxy Wonder tab. No polling or extra zoom needed.'
         : placing
           ? 'Camera motion is paused while the user places a black hole. Let them finish.'
-          : 'View set. The animation takes about one second of visible time. No extra zoom needed.',
+          : 'Done. The view glides there within two seconds. Answer now. There is no need to check or zoom again.',
   };
 }

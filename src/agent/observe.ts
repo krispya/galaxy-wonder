@@ -9,7 +9,7 @@ import { readMeasurements } from '../measurements/systems';
 import { MeasurementHistory } from '../measurements/traits';
 import { observeStellarFeedback } from '../stars/feedback';
 import { Pace, Time } from '../time/traits';
-import { maxHoles } from './limits';
+import { holeParts, maxHoles } from './limits';
 import type { Command, MetricsQuery } from './protocol';
 
 // Called in the physics worker after stepping. Validate against the current population,
@@ -20,9 +20,12 @@ export function editGalaxy(world: World, command: Command) {
     cosmosActions(world).setParticleCounts(command);
     return { resized: true, gasEdited: command.gas !== undefined };
   }
-  if (command.action === 'spawnBlackHole' || command.action === 'focus') {
+  const marking =
+    command.action === 'highlight' &&
+    ['blackHole', 'anatomy', ...holeParts].includes(command.target);
+  if (command.action === 'spawnBlackHole' || command.action === 'focus' || marking) {
     const holes = world.query(BlackHole);
-    const id = command.action === 'focus' ? command.id : (command.around ?? 1);
+    const id = command.action === 'spawnBlackHole' ? (command.around ?? 1) : (command.id ?? 1);
     if (!holes.toArray().some((body) => body.get(BlackHole)!.id === id))
       return { error: 'Unknown black hole. Refresh the black hole list.' };
     if (command.action === 'spawnBlackHole') {

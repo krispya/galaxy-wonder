@@ -30,6 +30,7 @@ export function createCamera(distance = Math.hypot(12, 32), theta = 0, phi = Mat
   let active: ZoomRequest | undefined;
   let from = radial.value;
   let elapsed = 0;
+  let turning = false;
 
   function advanceOrbit(controls: CameraControls, seconds: number) {
     const previous = radial.value;
@@ -42,9 +43,25 @@ export function createCamera(distance = Math.hypot(12, 32), theta = 0, phi = Mat
       active = goal;
     }
 
-    horizontal.applyDelta(-controls.theta * degrees);
-    vertical.applyDelta(-controls.phi * degrees);
+    // A requested angle glides. A drag takes over from it at the usual pace.
+    if (controls.theta || controls.phi) turning = false;
+    if (controls.tilt !== undefined || controls.heading !== undefined) turning = true;
+    horizontal.damping = vertical.damping = turning ? 0.6 : 0.24;
+    horizontal.autoMove.enabled = !controls.steady;
+    // Take the short way around to a heading.
+    const around = -(controls.heading ?? 0) - horizontal.rawValue;
+    horizontal.applyDelta(
+      controls.heading === undefined
+        ? -controls.theta * degrees
+        : around - 360 * Math.round(around / 360)
+    );
+    vertical.applyDelta(
+      controls.tilt === undefined
+        ? -controls.phi * degrees
+        : 90 - controls.tilt - vertical.rawValue
+    );
     controls.theta = controls.phi = 0;
+    controls.tilt = controls.heading = undefined;
     if (goal && !goal.scrubbing) {
       elapsed = advance(elapsed, seconds);
       // Klipp's orbit radius is logarithmic. Blend in that space across all 15 decades.
@@ -95,6 +112,10 @@ export function createCamera(distance = Math.hypot(12, 32), theta = 0, phi = Mat
     },
     get orbit(): readonly [number, number, number] {
       return orbit;
+    },
+    /** The tilt in degrees that the orbit is settling toward. */
+    get tilt() {
+      return 90 - vertical.rawValue;
     },
     target,
     pan: { id: 0, from: vec3.create(), offset: vec3.create(), elapsed: 1 },

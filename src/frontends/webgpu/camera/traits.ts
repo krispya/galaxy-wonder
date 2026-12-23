@@ -13,6 +13,14 @@ function createControls() {
     wheel: 0,
     zooming: 0,
     zoom: undefined as ZoomRequest | undefined,
+    /** Degrees from the pole of the initial disk. */
+    tilt: undefined as number | undefined,
+    /** Degrees around that pole. */
+    heading: undefined as number | undefined,
+    /** Follow the focused black hole's disk at this angle from its axis, while parts are labeled. */
+    facing: undefined as number | undefined,
+    /** Hold the slow orbit so labels stay with what they point at. */
+    steady: false,
   };
 }
 

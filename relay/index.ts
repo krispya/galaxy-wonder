@@ -1,8 +1,10 @@
-import { action, capabilities, metrics, query, type Command } from '../src/agent/protocol';
+import { ended, explain, howTo, readAddress, reply } from '../src/agent/links';
+import { action, capabilities, query, type Command } from '../src/agent/protocol';
 import { science } from '../src/agent/science';
 import references from '../public/agent/references.json';
 import skill from '../public/skills/galaxy-wonder/SKILL.md';
 import { mcp } from './mcp';
+import { page, wantsPage } from './page';
 import { failure, GalaxySession } from './session';
 
 export { GalaxySession };
@@ -25,22 +27,28 @@ function error(status: number, message: string) {
   return json({ error: message }, status);
 }
 
+/** Room for a tour of twelve stops, with every caption at its full length. */
+const maxActionBytes = 16384;
+
 // Some HTTP clients stream JSON without a Content-Length. Bound the actual
 // body before parsing, including for chunked requests.
 async function readAction(request: Request) {
   if (!request.body) return error(400, 'Missing action.');
-  const bytes = new Uint8Array(4096);
+  const bytes = new Uint8Array(maxActionBytes);
   let length = 0;
   for await (const chunk of request.body) {
-    if (length + chunk.length > bytes.length) return error(413, 'Action exceeds 4096 bytes.');
+    if (length + chunk.length > bytes.length) return error(413, 'Action exceeds ' + maxActionBytes + ' bytes.');
     bytes.set(chunk, length);
     length += chunk.length;
   }
+  let value: unknown;
   try {
-    return action.parse(JSON.parse(new TextDecoder().decode(bytes.subarray(0, length))));
+    value = JSON.parse(new TextDecoder().decode(bytes.subarray(0, length)));
   } catch {
-    return error(400, 'Invalid action. See /capabilities.');
+    return error(400, 'Invalid JSON.');
   }
+  const { data, error: wrong } = action.safeParse(value);
+  return data ?? error(400, 'Invalid action. ' + explain(wrong!) + ' See /capabilities.');
 }
 
 export default {
@@ -76,14 +84,14 @@ export default {
       });
     }
 
-    async function invoke(session: string, command: Command) {
+    async function invoke(session: string, command: Command, step?: string) {
       const prefix = url.origin + '/s/';
       const address = session.startsWith(prefix)
         ? session.slice(prefix.length).replace(/\/$/, '')
         : session;
       if (!/^[a-f0-9]{16}$/.test(address))
         return failure(400, 'Use the galaxy link from the Agent tab.');
-      return env.SESSIONS.getByName(address).invoke(command);
+      return env.SESSIONS.getByName(address).invoke(command, step);
     }
 
     if (path === '/mcp') {
@@ -106,6 +114,35 @@ export default {
       if (topic) return json(topic);
     }
 
+    /** Answer a chat with a page of links, and a program with the same thing as JSON. */
+    function tell(told: object, raw?: object) {
+      return wantsPage(request) ? page(told, raw) : json({ ...told, ...raw });
+    }
+
+    const opened = /^\/s\/([a-f0-9]{16})\/do\/([a-z0-9]{1,16})\/([A-Za-z-]+)$/.exec(path);
+    if (opened) {
+      const [, session, step, name] = opened;
+      if (request.method !== 'GET') return error(405, 'Use GET.');
+      const base = url.origin + '/s/' + session;
+      const read = readAddress(name, url.searchParams);
+      let { status, body } = read.command
+        ? await invoke(session, read.command, step)
+        : failure(400, read.error);
+      // Give a chat that made a mistake the current galaxy and its addresses to carry on from.
+      if (status === 400 || status === 422) {
+        const state = await invoke(session, 'state');
+        if (state.status === 200) body = { ...state.body, ...body };
+      }
+      // Chats often hide the body of a failed page. Say what went wrong in one they can read.
+      if (status === 410 && 'error' in body) return tell(ended(String(body.error)));
+      // Raw numbers are long to read and slow to convert. Send them only when asked for.
+      const reading = !read.command || typeof read.command === 'string' || 'query' in read.command;
+      const raw = status === 200 && reading;
+      const told = reply(base, body, !reading);
+      if (status === 429) return json(told, status);
+      return tell(told, raw ? { units: capabilities.units, ...body } : undefined);
+    }
+
     const match = /^\/s\/([a-f0-9]{16})(?:\/([^/]*))?$/.exec(path);
     if (!match) return error(404, 'Use a galaxy link or see /capabilities.');
     const [, session, route] = match;
@@ -119,21 +156,13 @@ export default {
       command = parsed;
     } else if (route === 'metrics') {
       if (request.method !== 'GET') return error(405, 'Use GET.');
-      const params = url.searchParams;
-      const after = params.get('after');
-      if (params.getAll('after').length > 1 || (after !== null && !/^\d+$/.test(after)))
-        return error(400, 'Use one nonnegative integer for after.');
-      const parsed = metrics.safeParse({
-        query: 'metrics',
-        fields: params.get('fields')?.split(','),
-        after: after === null ? undefined : Number(after),
-      });
-      if (!parsed.success || params.getAll('fields').length !== 1)
+      const read = readAddress('metrics', url.searchParams);
+      if (!read.command)
         return error(
           400,
           'Use comma-separated metric fields and an optional integer after. See /capabilities.'
         );
-      command = parsed.data;
+      command = read.command;
     } else {
       if (request.method !== 'GET') return error(405, 'Use GET.');
       const parsed = query.safeParse(route || 'state');
@@ -141,10 +170,12 @@ export default {
       command = parsed.data;
     }
     const { status, body } = await invoke(session, command);
+    if (!route && status === 410 && 'error' in body) return tell(ended(String(body.error)));
     if (!route && status === 200) {
       const base = url.origin + '/s/' + session;
-      return json({
-        ...body,
+      return tell({
+        howTo,
+        ...reply(base, body, false),
         session: {
           access: 'read and modify',
           state: base + '/state',
@@ -157,8 +188,6 @@ export default {
           references: url.origin + '/references',
           mcp: url.origin + '/mcp',
         },
-        viewGuide: capabilities.viewGuide,
-        units: capabilities.units,
       });
     }
     return json(body, status);

@@ -2,8 +2,9 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { CfWorkerJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/cfworker';
 import { z } from 'zod';
+import { facts, legend } from '../src/agent/describe';
 import { haloCommand, viewGuide } from '../src/agent/guide';
-import { action, capabilities, metrics, query, type Command } from '../src/agent/protocol';
+import { action, capabilities, metrics, query, show, type Command } from '../src/agent/protocol';
 import { science } from '../src/agent/science';
 import references from '../public/agent/references.json';
 import skill from '../public/skills/galaxy-wonder/SKILL.md';
@@ -14,14 +15,22 @@ function result(value: object, isError = false) {
   return { isError, content: [{ type: 'text' as const, text: JSON.stringify(value) }] };
 }
 
+/** Lead with sentences an assistant can repeat, ahead of the numbers behind them. */
+function told({ status, body }: { status: number; body: object }) {
+  if (status !== 200) return result(body, true);
+  return result({ facts: facts(body), onScreen: legend(body), ...body });
+}
+
 export async function mcp(request: Request, invoke: Invoke) {
   const showHalo =
-    'For “show me dark matter”, call change_galaxy once with command ' + haloCommand + '.';
+    'For “show me dark matter”, call show_galaxy once with command ' + haloCommand + '.';
   const server = new McpServer(
     { name: 'galaxy-wonder', version: '1.0.0' },
     {
       jsonSchemaValidator: new CfWorkerJsonSchemaValidator(),
-      instructions: 'Only make requested changes. ' + showHalo + ' ' + viewGuide.motion,
+      instructions:
+        'Explain by showing, with one show_galaxy command per answer. setView with highlight frames and rings a target at once, and highlight anatomy labels a black hole. Then answer from facts and onScreen in the reply, without reading the state again. Facts give the galaxy’s stage. A young one has no stars or nucleus of stars yet, so read them with observe_galaxy before you plan a tour, and never promise what has not formed. For a tour, send one startTour with stops you build from the conversation: what the user asked about, in words that suit them. Without stops it is the standard tour, for a user with nothing in mind. Then send {"action":"tour","stop":"next"} once per message, add a few sentences to its caption and wait for the user. Only change speed, particles or black holes when asked. ' +
+        showHalo + ' ' + viewGuide.motion,
     }
   );
   server.registerResource(
@@ -47,8 +56,7 @@ export async function mcp(request: Request, invoke: Invoke) {
       annotations: read,
     },
     async (args) => {
-      const { body, status } = await invoke(args.session, args.query);
-      return result(body, status !== 200);
+      return told(await invoke(args.session, args.query));
     }
   );
   server.registerTool(
@@ -64,12 +72,31 @@ export async function mcp(request: Request, invoke: Invoke) {
       return result(body, status !== 200);
     }
   );
+  // Clients ask before a destructive tool, or leave it out. Moving the camera should not need that.
+  server.registerTool(
+    'show_galaxy',
+    {
+      description:
+        'Show something on the user’s screen: move the camera, label or ring things, or give a guided tour. The galaxy itself stays as it is. ' +
+        showHalo +
+        ' Use setView for the galaxy, gas or a physical span. Follow camera.transitionNote while moving.',
+      inputSchema: { session, command: show },
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        openWorldHint: false,
+        idempotentHint: false,
+      },
+    },
+    async (args) => {
+      return told(await invoke(args.session, args.command));
+    }
+  );
   server.registerTool(
     'change_galaxy',
     {
       description:
-        showHalo +
-        ' Use setView for the galaxy, gas or a physical span. Follow camera.transitionNote while moving. Spawning and particle edits can permanently change this run. Never retry blindly.',
+        'Change the simulation itself: its speed, particles or black holes. Use show_galaxy to show things. Spawning and particle edits can permanently change this run. Never retry blindly.',
       inputSchema: { session, command: action },
       annotations: {
         readOnlyHint: false,
@@ -79,8 +106,7 @@ export async function mcp(request: Request, invoke: Invoke) {
       },
     },
     async (args) => {
-      const { body, status } = await invoke(args.session, args.command);
-      return result(body, status !== 200);
+      return told(await invoke(args.session, args.command));
     }
   );
   server.registerTool(

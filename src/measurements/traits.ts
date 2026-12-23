@@ -5,8 +5,8 @@ import type { MetricSample } from './metrics';
 // half the stars' mass in kpc and the star formation rate in solar masses per Myr. Counts are
 // simulation particles of each kind and metallicity is the share of the gas mass in metals.
 // Rotation is the stars' mean orbital speed as a share of the circular speed, 1 for a cold disk
-// and near 0 for a ball of random orbits. Due is the simulation time of the next measurement, in
-// Myr
+// and near 0 for a ball of random orbits. Thickness is the typical height over the radius. Due is
+// the simulation time of the next measurement, in Myr
 export const Measurements = trait({
   stellarMass: 0,
   gasMass: 0,
@@ -29,6 +29,8 @@ export const Measurements = trait({
   gasRadius90: 0,
   darkMatterRadius90: 0,
   rotation: 0,
+  stellarThickness: 0,
+  gasThickness: 0,
   formationRate: 0,
   due: 0,
 });

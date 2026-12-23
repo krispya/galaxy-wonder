@@ -1,10 +1,18 @@
 import { f32, required, trait } from 'koota';
+import type { Highlight } from './highlights';
 import { createLens } from './lens';
 import { createPlayback } from './playback';
 import type { Renderer } from './renderer';
+import type { Card, Route } from './tour';
 
 export const WebGPURenderer = trait(required<Renderer>());
 export const Playback = trait(createPlayback);
+
+// Labelled rings that an agent asked for. They stay until it removes them.
+export const Highlights = trait(() => [] as Highlight[]);
+
+// The words over the view, and the place in a tour, which a question in between does not lose.
+export const Caption = trait(() => ({}) as { shown?: Card; route?: Route; number?: number });
 
 // Where a black hole is shown. The simulation moves a black hole to the deepest point of the
 // potential near it each step, a stand in for the dynamical friction that keeps a real one at its

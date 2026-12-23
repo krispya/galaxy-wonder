@@ -28,6 +28,43 @@ export const science = [
     ],
   },
   {
+    topic: 'black-hole-anatomy',
+    title: 'What the close-up of a black hole shows',
+    model:
+      'Light is traced back from the eye through the curved space around a black hole that does not spin. Each ray lights up wherever it crosses the accretion disk, so one disk appears several times.',
+    equation: "u'' = 3u² − u, with u = GM / (c² r)",
+    parameters: {
+      horizonRadius: 2,
+      photonSphereRadius: 3,
+      shadowRadius: 5.2,
+      innermostStableOrbitRadius: 6,
+      drawnDiskRadius: 56,
+      unitOfRadii: 'gravitationalRadius',
+    },
+    parts: {
+      shadow:
+        'Light aimed inside this circle falls in. It is 2.6 times as wide as the horizon because gravity pulls in light that would otherwise pass by.',
+      photonRing:
+        'Light that circled the hole at least halfway before escaping. It hugs the edge of the shadow.',
+      innerEdge:
+        'The innermost stable orbit. Closer in, gas can no longer circle and plunges into the hole.',
+      disk: 'Gas spiraling in. Friction heats it, and the inner parts are the hottest.',
+      farSide:
+        'The disk behind the hole. Its light is bent over the top, so a flat disk looks like an arch.',
+      brightSide:
+        'Gas here moves toward us at a good fraction of the speed of light, which brightens its light. The opposite side dims.',
+    },
+    interpretation:
+      'Multiply a radius by gravitationalRadius for kpc. Compare camera.diskInclination: the arch and the brighter side stand out near 90 degrees and fade near 0. eddingtonRatio tells a bright thin disk from a dim swollen flow.',
+    limitation:
+      'The hole does not spin here, and real ones usually do. The galaxy simulation cannot resolve the disk. It sets the mass, feeding rate and orientation, while the streaks are illustrative.',
+    implementation: 'src/frontends/webgpu/accretion-disk.ts',
+    references: [
+      'https://arxiv.org/abs/1906.00873',
+      'https://ui.adsabs.harvard.edu/abs/1979A%26A....75..228L/abstract',
+    ],
+  },
+  {
     topic: 'black-hole-mergers',
     title: 'When two black holes become one',
     model:
