@@ -10,12 +10,14 @@ import type { CameraInput } from './camera/controls';
 import { placementOffset } from './camera/projection';
 import { CameraControls, OrbitCamera } from './camera/traits';
 import { observeCamera } from './camera/viewport';
+import { highlight, ringView } from './highlights';
 import { formatReadout, type Readout } from './readout';
 import { createRenderer } from './renderer';
 import { schedule } from './schedule';
 import type { FrameRequest, FrameResponse } from './simulation-worker';
 import { present } from './systems';
-import { Playback, WebGPURenderer } from './traits';
+import { narrate, startTour, visit } from './tour';
+import { Caption, Highlights, Playback, WebGPURenderer } from './traits';
 
 type AgentInput = { type: 'agent'; command: Command; port: MessagePort; deadline: number };
 type Input =
@@ -27,7 +29,8 @@ type Input =
   | { type: 'speed'; speed: number }
   | { type: 'particles'; counts: ParticleCounts; edit: number }
   | { type: 'spawn'; x: number; y: number; mass: number; infall: boolean }
-  | { type: 'darkMatter'; visible: boolean };
+  | { type: 'darkMatter'; visible: boolean }
+  | { type: 'tour'; stop: number | 'next' | 'back' | 'end' };
 
 export type SendInput = (input: Input) => void;
 
@@ -39,7 +42,7 @@ export async function startView(
   const renderer = await createRenderer(canvas);
   renderer.layers.darkMatter.visible = false;
   const world = createWorld();
-  world.add(WebGPURenderer(renderer), CameraControls, OrbitCamera, Playback);
+  world.add(WebGPURenderer(renderer), CameraControls, OrbitCamera, Playback, Highlights, Caption);
   const camera = cameraActions(world);
   const simulation = new Worker(new URL('./simulation-worker.ts', import.meta.url), {
     type: 'module',
@@ -85,7 +88,8 @@ export async function startView(
       if (command.action === 'setSpeed') timeActions(world).setSpeed(command.speed);
       if (command.action === 'zoomTo') camera.zoomTo(command.level);
       if (command.action === 'setView') {
-        const error = camera.setView(command);
+        const error =
+          camera.setView(command) ?? (command.highlight ? ringView(world, command) : undefined);
         if (error) {
           replyTo(sent, { error });
           sent = undefined;
@@ -122,8 +126,16 @@ export async function startView(
       if (reply.metrics) replyTo(sent, reply.metrics);
       else if (!state) replyTo(sent, { error: reply.error ?? 'No observation.' });
       else {
-        if (typeof command === 'object' && 'action' in command && command.action === 'focus')
-          camera.focus(command.id);
+        // The simulation has now confirmed that the black hole exists.
+        const action = typeof command === 'object' && 'action' in command ? command : undefined;
+        if (action?.action === 'focus') camera.focus(action.id);
+        let error: string | undefined;
+        if (action?.action === 'highlight') error = highlight(world, action);
+        if (action?.action === 'startTour') error = startTour(world, action);
+        if (action?.action === 'tour') error = visit(world, action);
+        if (action?.action === 'setView' || action?.action === 'highlight') {
+          if (!error) narrate(world, action.caption);
+        } else if (action?.action === 'focus' || action?.action === 'zoomTo') narrate(world);
         const view = observeCamera(world, hidden);
         const stamp = { elapsed: state.elapsed, revision: state.revision };
         const result =
@@ -132,7 +144,7 @@ export async function startView(
             : command === 'black-holes'
               ? { ...stamp, blackHoles: state.blackHoles }
               : { ...state, camera: view, spawned: reply.spawned };
-        replyTo(sent, { data: result });
+        replyTo(sent, error ? { error } : { data: result });
       }
       sent = undefined;
     }
@@ -150,11 +162,17 @@ export async function startView(
       // A resize can arrive before the simulation's first measurements.
       if (
         initialized &&
-        (changed || distance !== orbit[0] || (lastReadout?.markers.length ?? 0) > 0)
+        (changed ||
+          distance !== orbit[0] ||
+          lastReadout?.markers.length ||
+          lastReadout?.highlights.length)
       ) {
         const next = formatReadout(world, height, appliedEdit);
         if (
           next.markers.length ||
+          next.highlights.length ||
+          next.highlights.length !== lastReadout?.highlights.length ||
+          next.caption !== lastReadout?.caption ||
           next.text !== lastReadout?.text ||
           next.speed !== lastReadout.speed ||
           next.darkMatterVisible !== lastReadout.darkMatterVisible ||
@@ -207,6 +225,10 @@ export async function startView(
         renderer.cssHeight = Math.min(height, canvas.height);
         break;
       }
+      case 'tour':
+        visit(world, { action: 'tour', stop: input.stop });
+        changed = true;
+        break;
       case 'visibility':
         hidden = input.hidden;
         updateBackground();

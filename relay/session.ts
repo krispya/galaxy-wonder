@@ -27,7 +27,8 @@ export class GalaxySession extends DurableObject {
     return new Response(null, { status: 101, webSocket: pair[0] });
   }
 
-  async invoke(command: Command): Promise<Outcome> {
+  /** Pass a command to the tab. One that came from an address carries its number, and runs once. */
+  async invoke(command: Command, step?: string): Promise<Outcome> {
     const [socket] = this.ctx.getWebSockets();
     if (!socket || socket.readyState !== WebSocket.OPEN)
       return failure(410, 'Session ended. Reconnect in Galaxy Wonder.');
@@ -66,7 +67,25 @@ export class GalaxySession extends DurableObject {
             'This tab has an older camera. Open Galaxy Wonder in a new tab and share its link for smooth moves. The current galaxy is unchanged.'
           );
       }
-      return await this.forward(socket, command, deadline);
+      if (step === undefined || typeof command === 'string' || !('action' in command))
+        return await this.forward(socket, command, deadline);
+      // A chat may fetch an address again on a retry or to preview a link. Remember it in
+      // storage, since this object can be evicted between calls while the tab stays open.
+      // A tour can be longer than a key may be, so store its digest.
+      const text = new TextEncoder().encode(JSON.stringify(command));
+      const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', text));
+      const key = step + ' ' + Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('');
+      if (await this.ctx.storage.get(key)) {
+        const { status, body } = await this.forward(socket, 'state', deadline);
+        return {
+          status,
+          body: { note: 'Already done. Nothing changed. Use a fresh address to do it again.', ...body },
+        };
+      }
+      const outcome = await this.forward(socket, command, deadline);
+      // Without a reply the change may still have happened, so do not risk it twice.
+      if (outcome.status === 200 || outcome.status === 504) await this.ctx.storage.put(key, true);
+      return outcome;
     } finally {
       this.queued--;
       resolve();
@@ -122,10 +141,11 @@ export class GalaxySession extends DurableObject {
     this.pending?.finish(failure(410, 'Simulation disconnected.'));
   }
 
-  webSocketClose(socket: WebSocket) {
+  async webSocketClose(socket: WebSocket) {
     socket.close();
     this.disconnected();
-    return this.ctx.storage.deleteAlarm();
+    await this.ctx.storage.deleteAlarm();
+    await this.ctx.storage.deleteAll();
   }
   webSocketError() {
     this.disconnected();

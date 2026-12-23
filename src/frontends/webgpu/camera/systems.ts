@@ -3,7 +3,9 @@ import type { World } from 'koota';
 import { type Vec3, vec3 } from 'math';
 import { BlackHole } from '../../../black-holes/traits';
 import { Pace } from '../../../time/traits';
-import { Marker, WebGPURenderer } from '../traits';
+import { partNames } from '../anatomy';
+import { Highlights, Marker, WebGPURenderer } from '../traits';
+import { cameraActions } from './actions';
 import { advance, type Camera } from './rig';
 import { CameraControls, OrbitCamera } from './traits';
 import { aspectRatio } from './viewport';
@@ -36,6 +38,14 @@ export function moveCamera(world: World) {
     controls.focusId = selected.get(BlackHole)!.id;
     followTarget(camera, controls.focusId, selected.get(Marker)!.position, seconds);
     vec3.copy(world.get(WebGPURenderer)!.origin, camera.target);
+    const { gravitationalRadius, diskAxis } = selected.get(BlackHole)!;
+    controls.steady =
+      (controls.zoom?.distance ?? camera.orbit[0]) < 600 * gravitationalRadius &&
+      (world.get(Highlights) ?? []).some(
+        ({ target, id }) => target in partNames && id === controls.focusId
+      );
+    if (!controls.steady) controls.facing = undefined;
+    if (controls.facing !== undefined) cameraActions(world).faceDisk(diskAxis, controls.facing);
   }
   camera.update(controls, seconds, aspectRatio(world));
 }

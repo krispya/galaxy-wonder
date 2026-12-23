@@ -21,6 +21,8 @@ export const metricUnits = {
   stellarRadius90: 'kpc',
   darkMatterRadius90: 'kpc',
   rotation: 'fraction of circular speed',
+  stellarThickness: 'height ÷ radius',
+  gasThickness: 'height ÷ radius',
   blackHoleCount: 'black holes',
   blackHoleMass: 'solar masses',
   blackHoleAccretionRate: 'solar masses/Myr',

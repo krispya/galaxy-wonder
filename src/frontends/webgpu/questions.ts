@@ -20,9 +20,13 @@ export function chatLink(provider: keyof typeof destinations, question: string) 
 export function connectionPrompt(link?: string) {
   return [
     link
-      ? 'Read my Galaxy Wonder session and its linked SKILL.md.\n' + link
+      ? 'Open my live Galaxy Wonder session. It replies with facts and links. Opening a link acts on my screen.\n' + link
       : 'In my Galaxy Wonder tab, run await window.galaxy.query("state"). Use window.galaxy.capabilities and window.galaxy.execute(action) for edits.',
-    'Report live elapsed time and gas mass, or say if unavailable. Only make changes I request.',
+    'Report live elapsed time and gas mass, or say if unavailable. ' +
+      (link
+        ? 'Then answer every message, even just “next”, by opening one link that shows me on screen.'
+        : 'Then answer my questions by showing me on screen.') +
+      ' Only change the simulation itself when I ask.',
   ].join('\n');
 }
 
@@ -132,7 +136,7 @@ export function mountQuestions(
         if (tab.closed) return;
         tab.location.replace(url);
         feedback.textContent =
-          name === 'gemini' ? 'Paste the copied prompt in Gemini.' : `Send the prompt in ${label}.`;
+          name === 'gemini' ? 'Paste the copied prompt in Gemini.' : `Send the prompt in ${label}, then try “Give me a tour.”`;
       } else {
         tab?.close();
         if (success) feedback.textContent = 'Your prompt is ready.';

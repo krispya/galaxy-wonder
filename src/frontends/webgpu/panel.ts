@@ -6,7 +6,9 @@ import {
   MAX_GAS_COUNT,
 } from '../../halo/config';
 import { mountAgent } from './agent';
+import { mountCaption } from './caption';
 import { mountHoleControls } from './hole-controls';
+import { mountHighlights } from './rings';
 import type { Readout } from './readout';
 import type { SendInput } from './view';
 
@@ -118,6 +120,8 @@ export function mountPanel(send: SendInput) {
     send(input);
     if (input.type === 'spawn' && compact.matches) expand(false);
   });
+  const updateRings = mountHighlights(panel);
+  const updateCaption = mountCaption(panel, send);
   const updateScale = mountScale(panel, send);
   document.body.appendChild(panel);
   return (data: Readout) => {
@@ -129,6 +133,8 @@ export function mountPanel(send: SendInput) {
     updateAgent(data);
     updateCounts(data);
     updateHoles(data);
+    updateRings(data);
+    updateCaption(data);
     updateScale(data.scale);
   };
 }

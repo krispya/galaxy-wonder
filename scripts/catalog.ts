@@ -55,11 +55,28 @@ const metricParameters = [
     schema: { type: 'integer', minimum: 0 },
   },
 ];
+const linkParameters = [
+  {
+    name: 'step',
+    in: 'path',
+    required: true,
+    description: 'Any new word per request. Repeating an action under the same step runs it once.',
+    schema: { type: 'string' },
+  },
+  {
+    name: 'action',
+    in: 'path',
+    required: true,
+    description: 'An action or read by name. Its other values go in the query string.',
+    schema: { type: 'string' },
+  },
+];
 const paths = Object.fromEntries(
   [
     'session',
     ...capabilities.queries,
     'actions',
+    'do/{step}/{action}',
     'SKILL.md',
     'science',
     'science/{topic}',
@@ -67,7 +84,8 @@ const paths = Object.fromEntries(
     'capabilities',
   ].map((name) => {
     const write = name === 'actions';
-    const live = write || name === 'session' || capabilities.queries.some((q) => q === name);
+    const link = name === 'do/{step}/{action}';
+    const live = write || link || name === 'session' || capabilities.queries.some((q) => q === name);
     return [
       name === 'session' ? '/s/{session}' : (live ? '/s/{session}/' : '/') + name,
       {
@@ -83,6 +101,7 @@ const paths = Object.fromEntries(
                 schema: { type: 'string', pattern: '^[a-f0-9]{16}$' },
               },
               ...(name === 'metrics' ? metricParameters : []),
+              ...(link ? linkParameters : []),
             ],
           }),
           ...(name === 'science/{topic}' && {

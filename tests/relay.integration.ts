@@ -90,7 +90,7 @@ test(
       400
     );
     assert.equal((await main.post({ ...pause, extra: true })).status, 400);
-    assert.equal((await main.post({ ...pause, extra: 'x'.repeat(4096) })).status, 413);
+    assert.equal((await main.post({ ...pause, extra: 'x'.repeat(16384) })).status, 413);
     assert.deepEqual(other.commands, []);
     assert.deepEqual(main.commands, []);
     assert.deepEqual(await (await main.post(pause)).json(), { echo: pause });
@@ -106,6 +106,14 @@ test(
       tools.find((tool) => tool.name === 'change_galaxy')?.annotations?.readOnlyHint,
       false
     );
+    // Some clients leave destructive tools out, and showing something must still work there.
+    const show = tools.find((tool) => tool.name === 'show_galaxy')!.annotations!;
+    assert.deepEqual([show.destructiveHint, show.readOnlyHint], [false, false]);
+    const edited = await client.callTool({
+      name: 'show_galaxy',
+      arguments: { session: other.link, command: { action: 'setParticles', gas: 0 } },
+    });
+    assert.equal(edited.isError, true);
     const observe = await client.callTool({
       name: 'observe_galaxy',
       arguments: { session: other.link, query: 'black-holes' },
@@ -128,7 +136,7 @@ test(
     assert.equal((await other.post({ action: 'setView', spanKpc: -1 })).status, 400);
     const frame = { action: 'setView', spanKpc: 25, darkMatterVisible: false };
     const result = await client.callTool({
-      name: 'change_galaxy',
+      name: 'show_galaxy',
       arguments: { session: other.link, command: frame },
     });
     assert.equal(result.isError, false);
@@ -189,8 +197,7 @@ test(
     const { contents } = await client.readResource({ uri: info.session.skill });
     assert.ok('text' in contents[0]);
     assert.equal(contents[0].text, skill);
-    const example = info.viewGuide.examples.showDarkMatterHalo;
-    assert.deepEqual(example, { action: 'setView', target: 'halo' });
+    const example = { action: 'setView', target: 'halo' };
     assert.ok(client.getInstructions()?.includes(JSON.stringify(example)));
     const shown = await fetch(info.session.actions, {
       method: 'POST',
@@ -198,8 +205,66 @@ test(
       body: JSON.stringify(example),
     });
     assert.deepEqual(await shown.json(), { echo: example });
-    assert.equal(info.units.elapsed, 'Myr');
     assert.equal((await (await fetch(main.link)).json()).session.actions, main.link + '/actions');
+
+    // An agent's own tour at full length fits in an address, a POST and the record of what ran.
+    const stops = Array.from({ length: 12 }, (_, i) => ({
+      title: 'Stop ' + (i + 1) + ' ' + 't'.repeat(50),
+      view: { action: 'highlight', target: 'shadow', id: 1, caption: 'c'.repeat(280) },
+    }));
+    const tour = { action: 'startTour', stops };
+    const lead = other.link + '/do/tour1/startTour?stops=' + encodeURIComponent(JSON.stringify(stops));
+    const sofar = other.commands.length;
+    assert.ok((await (await fetch(lead)).json()).done);
+    assert.match((await (await fetch(lead)).json()).note, /Already done/);
+    assert.deepEqual(await (await other.post(tour)).json(), { echo: tour });
+    assert.deepEqual(other.commands.slice(sofar), [tour, 'state', tour]);
+    const wordless = [{ title: 'A', view: { action: 'highlight', target: 'shadow' } }];
+    const refused = await other.post({ action: 'startTour', stops: wordless });
+    assert.equal(refused.status, 400);
+    assert.match((await refused.json()).error, /Stop 1: Every stop needs a caption/);
+
+    // A chat that can only open addresses follows one, then a retry or link preview repeats it.
+    const spawn = { action: 'spawnBlackHole', mass: 1e6, offset: [3, 0, 0] };
+    const opened = other.link + '/do/abc1/spawnBlackHole?mass=1000000&offset=3,0,0';
+    const before = other.commands.length;
+    const [once1, once2] = await Promise.all([fetch(opened), fetch(opened)]);
+    assert.equal(once1.headers.get('Cache-Control'), 'no-store');
+    const replies = [await once1.json(), await once2.json()];
+    assert.deepEqual(other.commands.slice(before), [spawn, 'state']);
+    assert.deepEqual(replies.map((reply) => 'note' in reply).sort(), [false, true]);
+    assert.ok(replies[0].next['Read every raw measurement'].startsWith(other.link + '/do/'));
+    assert.equal(replies.filter((reply) => reply.done).length, 1);
+    await fetch(opened.replace('abc1', 'abc2'));
+    assert.deepEqual(other.commands.at(-1), spawn);
+    const read = other.link + '/do/abc1/state';
+    const reads = other.commands.length;
+    const raw = await (await fetch(read)).json();
+    await fetch(read);
+    assert.equal(raw.echo, 'state');
+    assert.equal(raw.units.elapsed, 'Myr');
+    assert.deepEqual(other.commands.slice(reads), ['state', 'state']);
+    // ChatGPT asks for HTML and follows only the links it finds on a page.
+    const browser = { headers: { Accept: 'text/html,application/xhtml+xml,*/*;q=0.8' } };
+    const visited = await fetch(other.link, browser);
+    assert.match(visited.headers.get('Content-Type')!, /text\/html/);
+    assert.match(visited.headers.get('Content-Security-Policy')!, /default-src 'none'/);
+    const html = await visited.text();
+    const [, history] = html.match(/<a href="([^"]*metrics[^"]*)">Read the history/)!;
+    const followed = await fetch(history.replaceAll('&amp;', '&'), browser);
+    assert.match(await followed.text(), /<pre>.*echo/s);
+    const typo = await fetch(other.link + '/do/abc5/%3Cb%3E', browser);
+    assert.doesNotMatch(await typo.text(), /<b>/);
+    const asked = other.commands.length;
+    assert.equal((await fetch(opened, { method: 'HEAD' })).status, 405);
+    assert.equal((await fetch(opened, { method: 'POST' })).status, 405);
+    const wrong = await fetch(other.link + '/do/abc3/setSpeed?speed=999');
+    assert.equal(wrong.status, 200);
+    const mistake = await wrong.json();
+    assert.match(mistake.error, /speed/);
+    assert.ok(mistake.howTo && mistake.next['Read every raw measurement']);
+    assert.deepEqual(other.commands.slice(asked), ['state']);
+    assert.ok(info.howTo && info.next['Read every raw measurement']);
 
     // Hold the first reply while clients using different transports join the queue.
     const first = once(main.socket, 'message');
@@ -226,6 +291,16 @@ test(
     assert.equal((await inFlight).status, 410);
     assert.equal((await queued).status, 410);
     assert.equal((await main.post(pause)).status, 410);
+    // A chat can read why an old link fails, while programs still get the status.
+    for (const link of [main.link, main.link + '/do/abc9/state']) {
+      const gone = await fetch(link);
+      assert.equal(gone.status, 200);
+      const { error, tellTheUser, next } = await gone.json();
+      assert.match(error, /Reconnect/);
+      assert.match(tellTheUser, /Copy prompt/);
+      assert.equal(next, undefined);
+    }
+    assert.equal((await fetch(main.link + '/state')).status, 410);
     assert.equal((await fetch(other.link)).status, 200);
   }
 );

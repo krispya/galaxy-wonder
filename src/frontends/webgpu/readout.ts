@@ -7,7 +7,8 @@ import { hydrogenDensity, SOLAR_METALLICITY } from '../../units';
 import { viewPosition } from './camera/projection';
 import { CameraControls, OrbitCamera } from './camera/traits';
 import { formatDistance, formatValue, mass } from './format';
-import { Marker, WebGPURenderer } from './traits';
+import { projectHighlights } from './highlights';
+import { Caption, Marker, WebGPURenderer } from './traits';
 
 function rate(perMyr: number, format = formatValue) {
   return `${format(perMyr / 1e6)} M☉/yr`;
@@ -130,6 +131,8 @@ export function formatReadout(world: World, height: number, edit = 0) {
     ids,
     mergers,
     markers: ids.length > 1 ? projectMarkers(world) : [],
+    highlights: projectHighlights(world),
+    caption: world.get(Caption)?.shown,
     text: lines.join('\n'),
     edit,
     gasCount: data.gasCount,

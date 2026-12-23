@@ -290,6 +290,159 @@ body {
   background: radial-gradient(white 2px, transparent 2.5px);
 }
 
+.ring {
+  position: fixed;
+  box-sizing: border-box;
+  width: max(var(--size), 28px);
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%);
+  border: 1px solid;
+  border-radius: 50%;
+  color: #ffd98a;
+  box-shadow: 0 0 12px rgb(from currentColor r g b / 0.25);
+}
+
+.ring.gas {
+  color: #ffb3c4;
+}
+
+.ring.darkMatter {
+  color: #9fd0ff;
+}
+
+.ring[hidden] {
+  display: none;
+}
+
+.ring span {
+  position: absolute;
+  bottom: calc(100% + 4px);
+  left: 50%;
+  width: max-content;
+  max-width: 40ch;
+  transform: translateX(-50%);
+  text-align: center;
+}
+
+.pointers {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  fill: #ffd98a;
+  stroke: #ffd98a;
+  filter: drop-shadow(0 0 1px #000);
+}
+
+.callout {
+  position: fixed;
+  width: max-content;
+  max-width: 200px;
+  transform: translateY(-50%);
+  color: #ffd98a;
+  line-height: 1.3;
+}
+
+.callout.left {
+  transform: translate(-100%, -50%);
+  text-align: right;
+}
+
+/* Gas and dark matter start out equally wide. Keep their labels apart. */
+.ring.gas span {
+  top: calc(100% + 4px);
+  bottom: auto;
+}
+
+.caption {
+  position: fixed;
+  top: max(18px, env(safe-area-inset-top));
+  right: max(20px, env(safe-area-inset-right));
+  box-sizing: border-box;
+  width: 300px;
+  padding: 14px 16px 10px;
+  line-height: 1.45;
+  background: rgb(4 7 14 / 0.72);
+  border: 1px solid rgb(255 217 138 / 0.35);
+  border-radius: 6px;
+  pointer-events: auto;
+}
+
+.caption[hidden],
+.caption-steps[hidden] {
+  display: none;
+}
+
+.caption h2 {
+  margin: 0 3ch 6px 0;
+  color: #ffd98a;
+  font: inherit;
+}
+
+.caption p {
+  margin: 0;
+}
+
+.caption h2[hidden] + p {
+  margin-right: 3ch;
+}
+
+.caption button {
+  min-height: 32px;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  text-shadow: inherit;
+  cursor: pointer;
+  background: none;
+  border: none;
+}
+
+.caption button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.caption .caption-close {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 32px;
+}
+
+.caption-steps {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 6px;
+}
+
+.caption-steps button:last-child {
+  color: #ffd98a;
+}
+
+/* On a phone, sit above the scale and leave the picture and its labels clear. */
+@media (max-width: 700px) {
+  .caption {
+    top: auto;
+    bottom: calc(max(18px, env(safe-area-inset-bottom)) + 48px);
+    left: max(20px, env(safe-area-inset-left));
+    width: auto;
+  }
+
+  .caption button {
+    min-height: 44px;
+  }
+
+  .callout {
+    max-width: 122px;
+  }
+
+  .panel:has(#details:not([hidden])) .caption {
+    display: none;
+  }
+}
+
 .scale {
   position: fixed;
   right: max(20px, env(safe-area-inset-right));
